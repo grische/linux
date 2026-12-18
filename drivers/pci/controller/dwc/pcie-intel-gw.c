@@ -6,17 +6,25 @@
  */
 
 #include <linux/bitfield.h>
+#include <linux/bitmap.h>
+#include <linux/cleanup.h>
 #include <linux/clk.h>
 #include <linux/gpio/consumer.h>
 #include <linux/iopoll.h>
+#include <linux/irq.h>
+#include <linux/irqchip/irq-msi-lib.h>
+#include <linux/irqdomain.h>
 #include <linux/mfd/syscon.h>
 #include <linux/mod_devicetable.h>
+#include <linux/msi.h>
+#include <linux/of_irq.h>
 #include <linux/pci_regs.h>
 #include <linux/phy/phy.h>
 #include <linux/platform_device.h>
 #include <linux/property.h>
 #include <linux/regmap.h>
 #include <linux/reset.h>
+#include <linux/spinlock.h>
 
 #include "../../pci.h"
 #include "pcie-designware.h"
@@ -68,6 +76,35 @@
 #define PCIE_XRX500_CFG_FUNC(x)		(((x) & 0x7) << 12)
 #define PCIE_XRX500_CFG_REG(x)		((x) & 0xffc)
 
+/*
+ * External MSI PIC registers on xRX500. Each root complex has a 16-entry
+ * match table comparing bits [23:12] of the inbound MSI target address and
+ * bits [15:0] of the message data, driving eight dedicated rising-edge
+ * lines (0..7) on the parent MIPS GIC. Because no status register exists to
+ * disambiguate two table entries sharing an output line, expose one vector
+ * per output line and keep entries 8..15 disabled.
+ */
+#define PCIE_XRX500_MSI_MAX_VECTORS		8
+#define PCIE_XRX500_MSI_PIC_TABLE_ENTRIES	16
+
+#define PCIE_XRX500_MSI_PIC_ENTRY(n)		((n) * 4)
+#define PCIE_XRX500_MSI_PIC_DISABLE		BIT(31)
+#define PCIE_XRX500_MSI_PIC_LINE		GENMASK(30, 28)
+#define PCIE_XRX500_MSI_PIC_ADDR		GENMASK(27, 16)
+#define PCIE_XRX500_MSI_PIC_DATA		GENMASK(15, 0)
+#define PCIE_XRX500_MSI_TARGET_ADDR		GENMASK(23, 12)
+
+#define PCIE_XRX500_MSI_PIC_ENDIAN		0x40
+#define PCIE_XRX500_MSI_PIC_BIG_ENDIAN		BIT(0)
+#define PCIE_XRX500_MSI_PIC_LITTLE_ENDIAN	0
+
+/*
+ * Non-zero 32-vector-aligned base tag so an accidental zero write to the MSI
+ * target window cannot match slot 0, while bits [2:0] carry the naturally
+ * aligned slot index for multi-MSI.
+ */
+#define PCIE_XRX500_MSI_BASE_DATA		0x4ae0
+
 #define RESET_INTERVAL_MS		100
 
 /**
@@ -79,6 +116,7 @@
  * @native_ecam: Glue decodes the config window itself, keep generic ECAM away
  * @needs_endian_syscon: Byte swapping lives outside the controller, "intel,syscon"
  *			 is not optional here
+ * @has_xrx500_msi_pic: Root complex has an external xRX500 MSI PIC block
  */
 struct intel_pcie_soc {
 	const struct dw_pcie_ops	*dw_pcie_ops;
@@ -87,6 +125,7 @@ struct intel_pcie_soc {
 	bool				core_rst_optional;
 	bool				native_ecam;
 	bool				needs_endian_syscon;
+	bool				has_xrx500_msi_pic;
 };
 
 struct intel_pcie {
@@ -104,6 +143,14 @@ struct intel_pcie {
 	u32			outbound_shift;
 	u32			inbound_swap;
 	u32			outbound_swap;
+	phys_addr_t		msi_phys;
+	void __iomem		*msi_pic_base;
+	struct irq_domain	*msi_parent_domain;
+	struct irq_domain	*msi_domain;
+	struct irq_fwspec	msi_fwspec[PCIE_XRX500_MSI_MAX_VECTORS];
+	raw_spinlock_t		msi_lock;
+	DECLARE_BITMAP(msi_used, PCIE_XRX500_MSI_MAX_VECTORS);
+	u32			msi_pic_entry[PCIE_XRX500_MSI_MAX_VECTORS];
 };
 
 static void pcie_update_bits(void __iomem *base, u32 ofs, u32 mask, u32 val)
@@ -279,6 +326,105 @@ static void intel_pcie_endian_setup(struct intel_pcie *pcie)
 			 pcie->endian_off, val, pcie->inbound_shift,
 			 pcie->inbound_swap, pcie->outbound_shift,
 			 pcie->outbound_swap);
+}
+
+static void intel_pcie_xrx500_msi_pic_setup(struct intel_pcie *pcie)
+{
+	u32 endian = PCIE_XRX500_MSI_PIC_LITTLE_ENDIAN;
+	unsigned int i;
+
+	if (!pcie->msi_pic_base)
+		return;
+
+	/*
+	 * Inbound MSI memory writes pass through this root complex's chiptop
+	 * inbound byte swapper before reaching the MSI PIC, so the PIC byte
+	 * order must match the active inbound swap configuration.
+	 */
+	if (IS_ENABLED(CONFIG_CPU_BIG_ENDIAN) && pcie->inbound_swap)
+		endian = PCIE_XRX500_MSI_PIC_BIG_ENDIAN;
+
+	guard(raw_spinlock_irqsave)(&pcie->msi_lock);
+
+	writel(endian, pcie->msi_pic_base + PCIE_XRX500_MSI_PIC_ENDIAN);
+
+	for (i = 0; i < PCIE_XRX500_MSI_MAX_VECTORS; i++)
+		writel(pcie->msi_pic_entry[i],
+		       pcie->msi_pic_base + PCIE_XRX500_MSI_PIC_ENTRY(i));
+
+	for (; i < PCIE_XRX500_MSI_PIC_TABLE_ENTRIES; i++)
+		writel(PCIE_XRX500_MSI_PIC_DISABLE,
+		       pcie->msi_pic_base + PCIE_XRX500_MSI_PIC_ENTRY(i));
+
+	/* Flush posted MMIO writes before endpoints can emit MSIs. */
+	readl(pcie->msi_pic_base + PCIE_XRX500_MSI_PIC_ENDIAN);
+}
+
+static int intel_pcie_xrx500_msi_get_resources(struct platform_device *pdev,
+					       struct intel_pcie *pcie)
+{
+	struct device *dev = &pdev->dev;
+	struct device_node *np = dev->of_node;
+	struct resource *msi_res, *pic_res;
+	unsigned int i;
+	int ret;
+
+	raw_spin_lock_init(&pcie->msi_lock);
+	for (i = 0; i < PCIE_XRX500_MSI_MAX_VECTORS; i++)
+		pcie->msi_pic_entry[i] = PCIE_XRX500_MSI_PIC_DISABLE;
+
+	msi_res = platform_get_resource_byname(pdev, IORESOURCE_MEM, "msi");
+	pic_res = platform_get_resource_byname(pdev, IORESOURCE_MEM, "pic");
+	if (!msi_res && !pic_res)
+		return 0;
+	if (!msi_res || !pic_res)
+		return dev_err_probe(dev, -EINVAL,
+				     "Both \"msi\" and \"pic\" reg entries are required for MSI\n");
+
+	pcie->msi_pic_base = devm_ioremap_resource(dev, pic_res);
+	if (IS_ERR(pcie->msi_pic_base))
+		return PTR_ERR(pcie->msi_pic_base);
+
+	pcie->msi_phys = msi_res->start;
+
+	for (i = 0; i < PCIE_XRX500_MSI_MAX_VECTORS; i++) {
+		struct of_phandle_args oirq;
+		struct irq_domain *parent;
+		char name[8];
+		int idx;
+
+		snprintf(name, sizeof(name), "msi%u", i);
+		idx = of_property_match_string(np, "interrupt-names", name);
+		if (idx < 0)
+			return dev_err_probe(dev, idx,
+					     "Missing \"%s\" interrupt\n",
+					     name);
+
+		ret = of_irq_parse_one(np, idx, &oirq);
+		if (ret)
+			return dev_err_probe(dev, ret,
+					     "Failed to parse \"%s\" interrupt\n",
+					     name);
+
+		parent = irq_find_host(oirq.np);
+		of_phandle_args_to_fwspec(oirq.np, oirq.args, oirq.args_count,
+					  &pcie->msi_fwspec[i]);
+		of_node_put(oirq.np);
+
+		if (!parent)
+			return dev_err_probe(dev, -EPROBE_DEFER,
+					     "Parent IRQ domain not ready for \"%s\"\n",
+					     name);
+
+		if (!pcie->msi_parent_domain)
+			pcie->msi_parent_domain = parent;
+		else if (pcie->msi_parent_domain != parent)
+			return dev_err_probe(dev, -EINVAL,
+					     "Mismatched parent IRQ domain for \"%s\"\n",
+					     name);
+	}
+
+	return 0;
 }
 
 static void intel_pcie_ltssm_enable(struct intel_pcie *pcie)
@@ -462,6 +608,12 @@ static int intel_pcie_get_resources(struct platform_device *pdev)
 					 &pcie->outbound_swap);
 	}
 
+	if (pcie->soc->has_xrx500_msi_pic) {
+		ret = intel_pcie_xrx500_msi_get_resources(pdev, pcie);
+		if (ret)
+			return ret;
+	}
+
 	return 0;
 }
 
@@ -524,6 +676,8 @@ static int intel_pcie_host_setup(struct intel_pcie *pcie)
 		dev_err(pcie->pci.dev, "Core clock enable failed: %d\n", ret);
 		goto clk_err;
 	}
+
+	intel_pcie_xrx500_msi_pic_setup(pcie);
 
 	pci->atu_base = pci->dbi_base + 0xC0000;
 
@@ -625,13 +779,202 @@ static const struct dw_pcie_host_ops intel_pcie_dw_ops = {
 	.init = intel_pcie_rc_init,
 };
 
-/*
- * INTx only: INTA-D reach the GIC over their own lines, and there is no MSI
- * controller behind this root complex.
- */
+static void intel_pcie_xrx500_compose_msi_msg(struct irq_data *d,
+					      struct msi_msg *msg)
+{
+	struct intel_pcie *pcie = irq_data_get_irq_chip_data(d);
+	u64 addr = pcie->msi_phys;
+
+	msg->address_hi = upper_32_bits(addr);
+	msg->address_lo = lower_32_bits(addr);
+	msg->data = PCIE_XRX500_MSI_BASE_DATA | d->hwirq;
+}
+
+#ifdef CONFIG_SMP
+static int intel_pcie_xrx500_msi_set_affinity(struct irq_data *d,
+					      const struct cpumask *mask,
+					      bool force)
+{
+	int ret;
+
+	ret = irq_chip_set_affinity_parent(d, mask, force);
+	if (ret == IRQ_SET_MASK_OK)
+		return IRQ_SET_MASK_OK_DONE;
+
+	return ret;
+}
+#endif
+
+static struct irq_chip intel_pcie_xrx500_msi_irq_chip = {
+	.name			= "xRX500-MSI",
+	.irq_ack		= irq_chip_ack_parent,
+	.irq_mask		= irq_chip_mask_parent,
+	.irq_unmask		= irq_chip_unmask_parent,
+#ifdef CONFIG_SMP
+	.irq_set_affinity	= intel_pcie_xrx500_msi_set_affinity,
+#endif
+	.irq_compose_msi_msg	= intel_pcie_xrx500_compose_msi_msg,
+};
+
+static int intel_pcie_xrx500_msi_domain_activate(struct irq_domain *domain,
+						 struct irq_data *d,
+						 bool reserve)
+{
+	struct intel_pcie *pcie = domain->host_data;
+	unsigned int slot = d->hwirq;
+	u32 addr_field, entry;
+
+	addr_field = FIELD_GET(PCIE_XRX500_MSI_TARGET_ADDR,
+			       lower_32_bits(pcie->msi_phys));
+	entry = FIELD_PREP(PCIE_XRX500_MSI_PIC_LINE, slot) |
+		FIELD_PREP(PCIE_XRX500_MSI_PIC_ADDR, addr_field) |
+		FIELD_PREP(PCIE_XRX500_MSI_PIC_DATA,
+			   PCIE_XRX500_MSI_BASE_DATA | slot);
+
+	guard(raw_spinlock_irqsave)(&pcie->msi_lock);
+	pcie->msi_pic_entry[slot] = entry;
+	writel(entry, pcie->msi_pic_base + PCIE_XRX500_MSI_PIC_ENTRY(slot));
+	readl(pcie->msi_pic_base + PCIE_XRX500_MSI_PIC_ENTRY(slot));
+
+	return 0;
+}
+
+static void intel_pcie_xrx500_msi_domain_deactivate(struct irq_domain *domain,
+						    struct irq_data *d)
+{
+	struct intel_pcie *pcie = domain->host_data;
+	unsigned int slot = d->hwirq;
+
+	guard(raw_spinlock_irqsave)(&pcie->msi_lock);
+	pcie->msi_pic_entry[slot] = PCIE_XRX500_MSI_PIC_DISABLE;
+	writel(PCIE_XRX500_MSI_PIC_DISABLE,
+	       pcie->msi_pic_base + PCIE_XRX500_MSI_PIC_ENTRY(slot));
+	readl(pcie->msi_pic_base + PCIE_XRX500_MSI_PIC_ENTRY(slot));
+}
+
+static int intel_pcie_xrx500_msi_domain_alloc(struct irq_domain *domain,
+					      unsigned int virq,
+					      unsigned int nr_irqs,
+					      void *args)
+{
+	struct intel_pcie *pcie = domain->host_data;
+	unsigned int order = order_base_2(nr_irqs);
+	unsigned int i;
+	int slot, ret;
+
+	scoped_guard(raw_spinlock_irqsave, &pcie->msi_lock) {
+		slot = bitmap_find_free_region(pcie->msi_used,
+					       PCIE_XRX500_MSI_MAX_VECTORS,
+					       order);
+	}
+	if (slot < 0)
+		return slot;
+
+	for (i = 0; i < nr_irqs; i++) {
+		struct irq_data *parent_data;
+
+		ret = irq_domain_alloc_irqs_parent(domain, virq + i, 1,
+						   &pcie->msi_fwspec[slot + i]);
+		if (ret)
+			goto err_free_parent;
+
+		parent_data = irq_domain_get_irq_data(domain->parent, virq + i);
+		parent_data->chip->irq_set_type(parent_data,
+						IRQ_TYPE_EDGE_RISING);
+
+		ret = irq_domain_set_hwirq_and_chip(domain, virq + i, slot + i,
+						    &intel_pcie_xrx500_msi_irq_chip,
+						    pcie);
+		if (ret) {
+			i++;
+			goto err_free_parent;
+		}
+	}
+
+	return 0;
+
+err_free_parent:
+	if (i > 0)
+		irq_domain_free_irqs_parent(domain, virq, i);
+	scoped_guard(raw_spinlock_irqsave, &pcie->msi_lock) {
+		bitmap_release_region(pcie->msi_used, slot, order);
+	}
+	return ret;
+}
+
+static void intel_pcie_xrx500_msi_domain_free(struct irq_domain *domain,
+					      unsigned int virq,
+					      unsigned int nr_irqs)
+{
+	struct irq_data *d = irq_domain_get_irq_data(domain, virq);
+	struct intel_pcie *pcie = domain->host_data;
+	unsigned int slot = d->hwirq;
+
+	irq_domain_free_irqs_parent(domain, virq, nr_irqs);
+
+	guard(raw_spinlock_irqsave)(&pcie->msi_lock);
+	bitmap_release_region(pcie->msi_used, slot, order_base_2(nr_irqs));
+}
+
+static const struct irq_domain_ops intel_pcie_xrx500_msi_domain_ops = {
+	.alloc		= intel_pcie_xrx500_msi_domain_alloc,
+	.free		= intel_pcie_xrx500_msi_domain_free,
+	.activate	= intel_pcie_xrx500_msi_domain_activate,
+	.deactivate	= intel_pcie_xrx500_msi_domain_deactivate,
+};
+
+#define XRX500_MSI_FLAGS_REQUIRED	(MSI_FLAG_USE_DEF_DOM_OPS | \
+					 MSI_FLAG_USE_DEF_CHIP_OPS | \
+					 MSI_FLAG_PCI_MSI_MASK_PARENT)
+
+#define XRX500_MSI_FLAGS_SUPPORTED	(MSI_GENERIC_FLAGS_MASK | \
+					 MSI_FLAG_MULTI_PCI_MSI | \
+					 MSI_FLAG_PCI_MSIX)
+
+static const struct msi_parent_ops intel_pcie_xrx500_msi_parent_ops = {
+	.required_flags		= XRX500_MSI_FLAGS_REQUIRED,
+	.supported_flags	= XRX500_MSI_FLAGS_SUPPORTED,
+	.chip_flags		= MSI_CHIP_FLAG_SET_ACK,
+	.bus_select_token	= DOMAIN_BUS_PCI_MSI,
+	.prefix			= "xRX500-",
+	.init_dev_msi_info	= msi_lib_init_dev_msi_info,
+};
+
 static int intel_pcie_xrx500_msi_init(struct dw_pcie_rp *pp)
 {
+	struct dw_pcie *pci = to_dw_pcie_from_pp(pp);
+	struct intel_pcie *pcie = dev_get_drvdata(pci->dev);
+	struct irq_domain_info info = {
+		.fwnode		= dev_fwnode(pci->dev),
+		.ops		= &intel_pcie_xrx500_msi_domain_ops,
+		.size		= PCIE_XRX500_MSI_MAX_VECTORS,
+		.parent		= pcie->msi_parent_domain,
+		.host_data	= pcie,
+		.dev		= pci->dev,
+	};
+
+	if (!pcie->msi_pic_base)
+		return 0;
+
+	pcie->msi_domain = msi_create_parent_irq_domain(&info,
+							&intel_pcie_xrx500_msi_parent_ops);
+	if (!pcie->msi_domain) {
+		dev_err(pci->dev, "Failed to create MSI IRQ domain\n");
+		return -ENOMEM;
+	}
+
 	return 0;
+}
+
+static void intel_pcie_xrx500_deinit(struct dw_pcie_rp *pp)
+{
+	struct dw_pcie *pci = to_dw_pcie_from_pp(pp);
+	struct intel_pcie *pcie = dev_get_drvdata(pci->dev);
+
+	if (pcie->msi_domain) {
+		irq_domain_remove(pcie->msi_domain);
+		pcie->msi_domain = NULL;
+	}
 }
 
 static int intel_pcie_xrx500_rc_init(struct dw_pcie_rp *pp)
@@ -644,6 +987,7 @@ static int intel_pcie_xrx500_rc_init(struct dw_pcie_rp *pp)
 
 static const struct dw_pcie_host_ops intel_pcie_xrx500_dw_ops = {
 	.init = intel_pcie_xrx500_rc_init,
+	.deinit = intel_pcie_xrx500_deinit,
 	.msi_init = intel_pcie_xrx500_msi_init,
 };
 
@@ -675,6 +1019,7 @@ static const struct intel_pcie_soc xrx500_pcie_soc = {
 	 * datapath left in an unknown endianness. See intel_pcie_get_resources().
 	 */
 	.needs_endian_syscon	= true,
+	.has_xrx500_msi_pic	= true,
 };
 
 static int intel_pcie_probe(struct platform_device *pdev)

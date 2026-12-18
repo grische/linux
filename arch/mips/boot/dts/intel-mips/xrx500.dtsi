@@ -508,8 +508,10 @@
 		device_type = "pci";
 		reg = <0x18900000 0x100000>,	/* DWC core registers (DBI) */
 		      <0xbb000000 0x800000>,	/* configuration space */
-		      <0x18800000 0x100000>;	/* application logic */
-		reg-names = "dbi", "config", "app";
+		      <0x18800000 0x100000>,	/* application logic */
+		      <0x18600000 0x100000>,	/* MSI target window */
+		      <0x18700000 0x100000>;	/* MSI PIC */
+		reg-names = "dbi", "config", "app", "msi", "pic";
 		#address-cells = <3>;
 		#size-cells = <2>;
 		bus-range = <0x00 0x07>;
@@ -518,8 +520,18 @@
 		max-link-speed = <2>;
 
 		interrupt-parent = <&gic>;
-		interrupts = <GIC_SHARED 152 IRQ_TYPE_LEVEL_HIGH>;
-		interrupt-names = "ir";
+		interrupts = <GIC_SHARED 152 IRQ_TYPE_LEVEL_HIGH>,
+			     <GIC_SHARED 128 IRQ_TYPE_EDGE_RISING>,
+			     <GIC_SHARED 129 IRQ_TYPE_EDGE_RISING>,
+			     <GIC_SHARED 130 IRQ_TYPE_EDGE_RISING>,
+			     <GIC_SHARED 131 IRQ_TYPE_EDGE_RISING>,
+			     <GIC_SHARED 132 IRQ_TYPE_EDGE_RISING>,
+			     <GIC_SHARED 133 IRQ_TYPE_EDGE_RISING>,
+			     <GIC_SHARED 134 IRQ_TYPE_EDGE_RISING>,
+			     <GIC_SHARED 135 IRQ_TYPE_EDGE_RISING>;
+		interrupt-names = "ir",
+				  "msi0", "msi1", "msi2", "msi3",
+				  "msi4", "msi5", "msi6", "msi7";
 		#interrupt-cells = <1>;
 		interrupt-map-mask = <0 0 0 0x7>;
 		interrupt-map = <0 0 0 1 &gic GIC_SHARED 136 IRQ_TYPE_LEVEL_HIGH>,
@@ -542,8 +554,10 @@
 		device_type = "pci";
 		reg = <0x18400000 0x100000>,	/* DWC core registers (DBI) */
 		      <0xb7000000 0x800000>,	/* configuration space */
-		      <0x18300000 0x100000>;	/* application logic */
-		reg-names = "dbi", "config", "app";
+		      <0x18300000 0x100000>,	/* application logic */
+		      <0x18100000 0x100000>,	/* MSI target window */
+		      <0x18200000 0x100000>;	/* MSI PIC */
+		reg-names = "dbi", "config", "app", "msi", "pic";
 		#address-cells = <3>;
 		#size-cells = <2>;
 		bus-range = <0x00 0x07>;
@@ -552,8 +566,18 @@
 		max-link-speed = <2>;
 
 		interrupt-parent = <&gic>;
-		interrupts = <GIC_SHARED 49 IRQ_TYPE_LEVEL_HIGH>;
-		interrupt-names = "ir";
+		interrupts = <GIC_SHARED 49 IRQ_TYPE_LEVEL_HIGH>,
+			     <GIC_SHARED 37 IRQ_TYPE_EDGE_RISING>,
+			     <GIC_SHARED 38 IRQ_TYPE_EDGE_RISING>,
+			     <GIC_SHARED 39 IRQ_TYPE_EDGE_RISING>,
+			     <GIC_SHARED 40 IRQ_TYPE_EDGE_RISING>,
+			     <GIC_SHARED 41 IRQ_TYPE_EDGE_RISING>,
+			     <GIC_SHARED 42 IRQ_TYPE_EDGE_RISING>,
+			     <GIC_SHARED 43 IRQ_TYPE_EDGE_RISING>,
+			     <GIC_SHARED 44 IRQ_TYPE_EDGE_RISING>;
+		interrupt-names = "ir",
+				  "msi0", "msi1", "msi2", "msi3",
+				  "msi4", "msi5", "msi6", "msi7";
 		#interrupt-cells = <1>;
 		interrupt-map-mask = <0 0 0 0x7>;
 		interrupt-map = <0 0 0 1 &gic GIC_SHARED 9 IRQ_TYPE_LEVEL_HIGH>,
@@ -576,8 +600,10 @@
 		device_type = "pci";
 		reg = <0x18e00000 0x100000>,	/* DWC core registers (DBI) */
 		      <0xbf000000 0x800000>,	/* configuration space */
-		      <0x18d00000 0x100000>;	/* application logic */
-		reg-names = "dbi", "config", "app";
+		      <0x18d00000 0x100000>,	/* application logic */
+		      <0x18b00000 0x100000>,	/* MSI target window */
+		      <0x18c00000 0x100000>;	/* MSI PIC */
+		reg-names = "dbi", "config", "app", "msi", "pic";
 		#address-cells = <3>;
 		#size-cells = <2>;
 		bus-range = <0x00 0x07>;
@@ -586,8 +612,18 @@
 		max-link-speed = <2>;
 
 		interrupt-parent = <&gic>;
-		interrupts = <GIC_SHARED 55 IRQ_TYPE_LEVEL_HIGH>;
-		interrupt-names = "ir";
+		interrupts = <GIC_SHARED 55 IRQ_TYPE_LEVEL_HIGH>,
+			     <GIC_SHARED 24 IRQ_TYPE_EDGE_RISING>,
+			     <GIC_SHARED 25 IRQ_TYPE_EDGE_RISING>,
+			     <GIC_SHARED 26 IRQ_TYPE_EDGE_RISING>,
+			     <GIC_SHARED 27 IRQ_TYPE_EDGE_RISING>,
+			     <GIC_SHARED 28 IRQ_TYPE_EDGE_RISING>,
+			     <GIC_SHARED 29 IRQ_TYPE_EDGE_RISING>,
+			     <GIC_SHARED 30 IRQ_TYPE_EDGE_RISING>,
+			     <GIC_SHARED 31 IRQ_TYPE_EDGE_RISING>;
+		interrupt-names = "ir",
+				  "msi0", "msi1", "msi2", "msi3",
+				  "msi4", "msi5", "msi6", "msi7";
 		#interrupt-cells = <1>;
 		interrupt-map-mask = <0 0 0 0x7>;
 		interrupt-map = <0 0 0 1 &gic GIC_SHARED 155 IRQ_TYPE_LEVEL_HIGH>,
