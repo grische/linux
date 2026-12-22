@@ -215,6 +215,38 @@
 	};
 
 	/*
+	 * SSC0, the SPI controller that boards with a serial flash boot
+	 * from. Its pins are 16 (clock), 17 (transmit) and 18 (receive) on
+	 * function 1, and the chip selects are board wiring.
+	 *
+	 * The three interrupts are edge triggered and a request stays
+	 * latched in the controller until the driver acknowledges it.
+	 * Declared level triggered, the line never goes away and the kernel
+	 * stalls in interrupt handling.
+	 *
+	 * The clock driver registers no gate for the SSCs, so the bus clock
+	 * stands in for the gate clock the driver asks for. A board that
+	 * enables this node relies on its boot loader to leave the gate on.
+	 */
+	ssc0: spi@16800000 {
+		compatible = "intel,xrx500-spi";
+		reg = <0x16800000 0x400>;
+
+		interrupt-parent = <&gic>;
+		interrupts = <GIC_SHARED 14 IRQ_TYPE_EDGE_RISING>,
+			<GIC_SHARED 15 IRQ_TYPE_EDGE_RISING>,
+			<GIC_SHARED 16 IRQ_TYPE_EDGE_RISING>;
+		interrupt-names = "spi_rx", "spi_tx", "spi_err";
+		clocks = <&cgu CLK_SSX4>, <&cgu CLK_SSX4>;
+		clock-names = "freq", "gate";
+
+		#address-cells = <1>;
+		#size-cells = <0>;
+
+		status = "disabled";
+	};
+
+	/*
 	 * Equilibrium pinmux / pad controller. eqbr_build_groups() walks
 	 * every child, enabled or not, and returns -EINVAL for the first one
 	 * that has "groups" but neither "pins" nor "pinmux" — which fails the
