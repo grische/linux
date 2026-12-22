@@ -160,6 +160,7 @@ struct lantiq_ssc_hwcfg {
 	unsigned int	irnicr;
 	bool		irq_ack;
 	u32		fifo_size_mask;
+	bool		irq_rearm;
 };
 
 struct lantiq_ssc_spi {
@@ -637,7 +638,7 @@ static irqreturn_t lantiq_ssc_xmit_interrupt(int irq, void *data)
 
 		if (spi->tx_todo)
 			tx_fifo_write(spi);
-		else if (!tx_fifo_level(spi))
+		else if (hwcfg->irq_rearm || !tx_fifo_level(spi))
 			goto completed;
 	} else if (spi->rx) {
 		if (spi->rx_todo) {
@@ -656,6 +657,9 @@ static irqreturn_t lantiq_ssc_xmit_interrupt(int irq, void *data)
 	return IRQ_HANDLED;
 
 completed:
+	if (hwcfg->irq_rearm)
+		lantiq_ssc_maskl(spi, hwcfg->irnen_t | hwcfg->irnen_r, 0,
+				 LTQ_SPI_IRNEN);
 	queue_work(spi->wq, &spi->work);
 	spin_unlock(&spi->lock);
 
@@ -725,6 +729,19 @@ static int transfer_start(struct lantiq_ssc_spi *spi, struct spi_device *spidev,
 	unsigned long flags;
 
 	spin_lock_irqsave(&spi->lock, flags);
+
+	if (spi->hwcfg->irq_rearm) {
+		/*
+		 * Requests are latched in IRNCR and the interrupt lines are
+		 * edge triggered: drop anything left over from the previous
+		 * transfer, then enable the transmit and receive requests
+		 * that the completion path has masked.
+		 */
+		lantiq_ssc_writel(spi, LTQ_SPI_IRNEN_ALL, spi->hwcfg->irncr);
+		lantiq_ssc_maskl(spi, 0,
+				 spi->hwcfg->irnen_t | spi->hwcfg->irnen_r,
+				 LTQ_SPI_IRNEN);
+	}
 
 	spi->tx = t->tx_buf;
 	spi->rx = t->rx_buf;
@@ -892,11 +909,32 @@ static const struct lantiq_ssc_hwcfg intel_ssc_lgm = {
 	.irq_ack	= true,
 };
 
+/*
+ * xRX500 (GRX350/GRX550): three interrupt lines like the older parts, but the
+ * interrupt node registers sit where Lightning Mountain has them and a
+ * request stays latched until it is written back to IRNCR. There is no
+ * further transmit request once the FIFO has drained below its threshold, so
+ * a transfer is complete as soon as the last word has been handed to the
+ * FIFO; the busy work then waits for the shift register. The vendor driver
+ * spi-grx500.c does the same.
+ */
+static const struct lantiq_ssc_hwcfg intel_ssc_xrx500 = {
+	.cfg_irq	= lantiq_cfg_irq,
+	.irnen_r	= LTQ_SPI_IRNEN_R_XRX,
+	.irnen_t	= LTQ_SPI_IRNEN_T_XRX,
+	.irnicr		= 0xFC,
+	.irncr		= 0xF8,
+	.fifo_size_mask	= GENMASK(5, 0),
+	.irq_ack	= true,
+	.irq_rearm	= true,
+};
+
 static const struct of_device_id lantiq_ssc_match[] = {
 	{ .compatible = "lantiq,ase-spi", .data = &lantiq_ssc_xway, },
 	{ .compatible = "lantiq,falcon-spi", .data = &lantiq_ssc_xrx, },
 	{ .compatible = "lantiq,xrx100-spi", .data = &lantiq_ssc_xrx, },
 	{ .compatible = "intel,lgm-spi", .data = &intel_ssc_lgm, },
+	{ .compatible = "intel,xrx500-spi", .data = &intel_ssc_xrx500, },
 	{},
 };
 MODULE_DEVICE_TABLE(of, lantiq_ssc_match);
