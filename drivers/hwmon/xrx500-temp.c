@@ -104,6 +104,7 @@ static int xrx500_temp_read(struct device *dev, enum hwmon_sensor_types type,
 }
 
 static const struct hwmon_channel_info * const xrx500_temp_info[] = {
+	HWMON_CHANNEL_INFO(chip, HWMON_C_REGISTER_TZ),
 	HWMON_CHANNEL_INFO(temp, HWMON_T_INPUT, HWMON_T_INPUT),
 	NULL
 };
