@@ -95,6 +95,17 @@
 	};
 
 	/*
+	 * Temperature sensor on the die, two channels. Its two registers are
+	 * in the chiptop block. Off until a board has been seen to give
+	 * sensible readings.
+	 */
+	tsens: temperature-sensor {
+		compatible = "intel,xrx500-temp";
+		intel,syscon = <&chiptop>;
+		status = "disabled";
+	};
+
+	/*
 	 * Reset Control Unit. The mainline lantiq,xrx200-reset driver must be
 	 * a syscon child: its reg is a byte offset into the parent regmap,
 	 * not an absolute address.
