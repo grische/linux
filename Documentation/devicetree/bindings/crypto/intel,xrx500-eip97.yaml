@@ -1,0 +1,54 @@
+# SPDX-License-Identifier: GPL-2.0-only OR BSD-2-Clause
+%YAML 1.2
+---
+$id: http://devicetree.org/schemas/crypto/intel,xrx500-eip97.yaml#
+$schema: http://devicetree.org/meta-schemas/core.yaml#
+
+title: EIP-97 cryptographic engine of the Intel xRX500 SoCs
+
+maintainers:
+  - Marc Torlo <github@torlo.de>
+
+description: |
+  The xRX500 SoCs (GRX350, GRX550) have an EIP-97 packet engine of Inside
+  Secure. It is a small configuration of that engine: one packet engine,
+  four rings and a command FIFO of sixteen words. Of its five interrupt
+  outputs three reach the interrupt controller of the SoC, those of the
+  first two ring interrupt controllers and the global one.
+
+properties:
+  compatible:
+    const: intel,xrx500-eip97
+
+  reg:
+    maxItems: 1
+
+  interrupts:
+    items:
+      - description: ring interrupt controller 0
+      - description: ring interrupt controller 1
+      - description: global interrupt controller
+
+  clocks:
+    maxItems: 1
+
+required:
+  - compatible
+  - reg
+  - interrupts
+
+additionalProperties: false
+
+examples:
+  - |
+    #include <dt-bindings/interrupt-controller/mips-gic.h>
+    #include <dt-bindings/interrupt-controller/irq.h>
+
+    crypto@1e100000 {
+        compatible = "intel,xrx500-eip97";
+        reg = <0x1e100000 0x20000>;
+        interrupt-parent = <&gic>;
+        interrupts = <GIC_SHARED 90 IRQ_TYPE_LEVEL_HIGH>,
+                     <GIC_SHARED 91 IRQ_TYPE_LEVEL_HIGH>,
+                     <GIC_SHARED 89 IRQ_TYPE_LEVEL_HIGH>;
+    };
