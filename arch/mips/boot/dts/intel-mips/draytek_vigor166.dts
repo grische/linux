@@ -167,6 +167,14 @@
 };
 
 /*
+ * The crypto engine. AES in ECB, CBC, CTR and GCM mode was checked against
+ * results computed elsewhere on this board.
+ */
+&eip97 {
+	status = "okay";
+};
+
+/*
  * The boot loader leaves pins 16, 17 and 18 on function 1 (clock,
  * transmit, receive) and pin 15 on function 1, which is the controller's
  * chip-select output 1 ("sf probe 1" in the boot loader). No pinctrl
