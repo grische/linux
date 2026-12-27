@@ -445,6 +445,28 @@
 	};
 
 	/*
+	 * EIP-97 packet engine of Inside Secure, in a small configuration:
+	 * one engine, four rings, a command FIFO of sixteen words. Of its
+	 * five interrupt outputs three are wired: the ring interrupt
+	 * controllers 0 and 1 and the global one, in that order here. Which
+	 * line is which was found by raising them one at a time.
+	 *
+	 * The gate of its clock is on when the boot loader hands over, and
+	 * the clock driver does not register it, so nothing turns it off and
+	 * there is no clock to name here. Off until a board has been seen to
+	 * compute with it.
+	 */
+	eip97: crypto@1e100000 {
+		compatible = "intel,xrx500-eip97";
+		reg = <0x1e100000 0x20000>;
+		interrupt-parent = <&gic>;
+		interrupts = <GIC_SHARED 90 IRQ_TYPE_LEVEL_HIGH>,
+			     <GIC_SHARED 91 IRQ_TYPE_LEVEL_HIGH>,
+			     <GIC_SHARED 89 IRQ_TYPE_LEVEL_HIGH>;
+		status = "disabled";
+	};
+
+	/*
 	 * Packet buffer manager. It owns the segment pools every packet on the
 	 * datapath is held in, the enqueue and dequeue managers, the traffic
 	 * manager between them, and the table binding an endpoint to a queue.
