@@ -622,6 +622,19 @@ static void rx_request(struct lantiq_ssc_spi *spi)
 	lantiq_ssc_writel(spi, rxreq, LTQ_SPI_RXREQ);
 }
 
+/*
+ * xRX500: the transmit and receive requests that are latched and enabled.
+ * Called with the lock held.
+ */
+static u32 lantiq_ssc_requests(const struct lantiq_ssc_spi *spi)
+{
+	const struct lantiq_ssc_hwcfg *hwcfg = spi->hwcfg;
+
+	return lantiq_ssc_readl(spi, hwcfg->irncr) &
+	       lantiq_ssc_readl(spi, LTQ_SPI_IRNEN) &
+	       (hwcfg->irnen_t | hwcfg->irnen_r);
+}
+
 static irqreturn_t lantiq_ssc_xmit_interrupt(int irq, void *data)
 {
 	struct lantiq_ssc_spi *spi = data;
@@ -629,6 +642,23 @@ static irqreturn_t lantiq_ssc_xmit_interrupt(int irq, void *data)
 	u32 val = lantiq_ssc_readl(spi, hwcfg->irncr);
 
 	spin_lock(&spi->lock);
+	if (hwcfg->irq_rearm) {
+		/*
+		 * The lines are edge triggered and stay high as long as a
+		 * request is latched. A request that is latched again just
+		 * as the one before it is acknowledged makes no edge, or one
+		 * too short to be seen, and nothing would call for it: it
+		 * is looked for here, after the work, until none is left.
+		 * Such a request can have made its edge all the same; the
+		 * call that follows then finds nothing latched and has
+		 * nothing to do, as has one that comes when the transfer
+		 * is complete and its requests are masked.
+		 */
+		val = lantiq_ssc_requests(spi);
+		if (!val)
+			goto out;
+	}
+again:
 	if (hwcfg->irq_ack)
 		lantiq_ssc_writel(spi, val, hwcfg->irncr);
 
@@ -653,6 +683,12 @@ static irqreturn_t lantiq_ssc_xmit_interrupt(int irq, void *data)
 		}
 	}
 
+	if (hwcfg->irq_rearm) {
+		val = lantiq_ssc_requests(spi);
+		if (val)
+			goto again;
+	}
+out:
 	spin_unlock(&spi->lock);
 	return IRQ_HANDLED;
 
