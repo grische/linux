@@ -3556,6 +3556,16 @@ static void ath10k_mac_update_channel_list(struct ath10k *ar,
 					IEEE80211_CHAN_DISABLED;
 		}
 	}
+
+	/* cfg80211 would pair channel 96 with 100, but it is 20 MHz only */
+	for (i = 0; i < band->n_channels; i++) {
+		if (band->channels[i].center_freq == 5480)
+			band->channels[i].flags |= IEEE80211_CHAN_NO_HT40 |
+						   IEEE80211_CHAN_NO_80MHZ |
+						   IEEE80211_CHAN_NO_160MHZ;
+		else if (band->channels[i].center_freq == 5500)
+			band->channels[i].flags |= IEEE80211_CHAN_NO_HT40MINUS;
+	}
 }
 
 static void ath10k_reg_notifier(struct wiphy *wiphy,
