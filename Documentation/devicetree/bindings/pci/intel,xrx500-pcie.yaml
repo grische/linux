@@ -22,8 +22,10 @@ description: |
   compatible is deliberately not carried as a fallback, as the DesignWare
   schema asks of new bindings.
 
-  There is no MSI receiver wired up on this family, so legacy interrupts are
-  the only ones endpoints can raise and they reach the CPU through
+  Each root complex has an external MSI receiver with an inbound target
+  window for endpoint MSI memory writes and a 16-entry programmable match
+  table driving eight rising-edge interrupt lines on the parent GIC. When
+  those resources are omitted, endpoints fall back to legacy INTx through
   interrupt-map.
 
 allOf:
@@ -35,27 +37,51 @@ properties:
     const: intel,xrx500-pcie
 
   reg:
+    minItems: 3
     items:
       - description: DesignWare core registers, reached over the DBI interface
       - description: configuration space of the devices behind the port
       - description: application logic wrapped around the core
+      - description: inbound target window for MSI memory writes from endpoints
+      - description: MSI programmable interrupt controller registers
 
   reg-names:
+    minItems: 3
     items:
       - const: dbi
       - const: config
       - const: app
+      - const: msi
+      - const: pic
 
   interrupts:
-    maxItems: 1
-    description:
-      Aggregate interrupt of the application logic. It reports the controller's
-      own events, not the endpoints' legacy interrupts, which have their own
-      parent interrupts through interrupt-map.
+    minItems: 1
+    items:
+      - description:
+          Aggregate interrupt of the application logic. It reports the
+          controller's own events, not the endpoints' legacy interrupts,
+          which have their own parent interrupts through interrupt-map.
+      - description: MSI PIC output line 0
+      - description: MSI PIC output line 1
+      - description: MSI PIC output line 2
+      - description: MSI PIC output line 3
+      - description: MSI PIC output line 4
+      - description: MSI PIC output line 5
+      - description: MSI PIC output line 6
+      - description: MSI PIC output line 7
 
   interrupt-names:
+    minItems: 1
     items:
       - const: ir
+      - const: msi0
+      - const: msi1
+      - const: msi2
+      - const: msi3
+      - const: msi4
+      - const: msi5
+      - const: msi6
+      - const: msi7
 
   clocks:
     maxItems: 1
@@ -161,8 +187,10 @@ examples:
         device_type = "pci";
         reg = <0x18900000 0x100000>,
               <0xbb000000 0x800000>,
-              <0x18800000 0x100000>;
-        reg-names = "dbi", "config", "app";
+              <0x18800000 0x100000>,
+              <0x18600000 0x100000>,
+              <0x18700000 0x100000>;
+        reg-names = "dbi", "config", "app", "msi", "pic";
         #address-cells = <3>;
         #size-cells = <2>;
         bus-range = <0x00 0x07>;
@@ -171,8 +199,18 @@ examples:
         max-link-speed = <2>;
 
         interrupt-parent = <&gic>;
-        interrupts = <GIC_SHARED 152 IRQ_TYPE_LEVEL_HIGH>;
-        interrupt-names = "ir";
+        interrupts = <GIC_SHARED 152 IRQ_TYPE_LEVEL_HIGH>,
+                     <GIC_SHARED 128 IRQ_TYPE_EDGE_RISING>,
+                     <GIC_SHARED 129 IRQ_TYPE_EDGE_RISING>,
+                     <GIC_SHARED 130 IRQ_TYPE_EDGE_RISING>,
+                     <GIC_SHARED 131 IRQ_TYPE_EDGE_RISING>,
+                     <GIC_SHARED 132 IRQ_TYPE_EDGE_RISING>,
+                     <GIC_SHARED 133 IRQ_TYPE_EDGE_RISING>,
+                     <GIC_SHARED 134 IRQ_TYPE_EDGE_RISING>,
+                     <GIC_SHARED 135 IRQ_TYPE_EDGE_RISING>;
+        interrupt-names = "ir",
+                          "msi0", "msi1", "msi2", "msi3",
+                          "msi4", "msi5", "msi6", "msi7";
         #interrupt-cells = <1>;
         interrupt-map-mask = <0 0 0 0x7>;
         interrupt-map = <0 0 0 1 &gic GIC_SHARED 136 IRQ_TYPE_LEVEL_HIGH>,
