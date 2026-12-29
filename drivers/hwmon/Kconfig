@@ -2652,6 +2652,18 @@ config SENSORS_XGENE
 	  If you say yes here you get support for the temperature
 	  and power sensors for APM X-Gene SoC.
 
+config SENSORS_XRX500_TEMP
+	tristate "Intel xRX500 SoC temperature sensor"
+	depends on INTEL_MIPS || COMPILE_TEST
+	depends on HAS_IOMEM
+	select MFD_SYSCON
+	help
+	  If you say yes here you get support for the temperature sensor
+	  on the die of the Intel xRX500 SoCs (GRX350, GRX550).
+
+	  This driver can also be built as a module. If so, the module
+	  will be called xrx500-temp.
+
 config SENSORS_INTEL_M10_BMC_HWMON
 	tristate "Intel MAX10 BMC Hardware Monitoring"
 	depends on MFD_INTEL_M10_BMC_CORE

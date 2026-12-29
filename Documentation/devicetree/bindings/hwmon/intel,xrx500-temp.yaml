@@ -1,0 +1,45 @@
+# SPDX-License-Identifier: GPL-2.0-only OR BSD-2-Clause
+%YAML 1.2
+---
+$id: http://devicetree.org/schemas/hwmon/intel,xrx500-temp.yaml#
+$schema: http://devicetree.org/meta-schemas/core.yaml#
+
+title: Temperature sensor of the Intel xRX500 SoCs
+
+maintainers:
+  - Marc Torlo <github@torlo.de>
+
+description:
+  The xRX500 SoCs (GRX350, GRX550) have a temperature sensor with two
+  channels on the die. Its two registers are in the chiptop block, which
+  has registers of other blocks as well, so the sensor has no reg of its
+  own and reaches them through the syscon of that block.
+
+allOf:
+  - $ref: /schemas/thermal/thermal-sensor.yaml#
+
+properties:
+  compatible:
+    const: intel,xrx500-temp
+
+  intel,syscon:
+    $ref: /schemas/types.yaml#/definitions/phandle
+    description: The chiptop syscon.
+
+  "#thermal-sensor-cells":
+    const: 1
+    description: The channel, 0 or 1.
+
+required:
+  - compatible
+  - intel,syscon
+
+unevaluatedProperties: false
+
+examples:
+  - |
+    temperature-sensor {
+        compatible = "intel,xrx500-temp";
+        intel,syscon = <&chiptop>;
+        #thermal-sensor-cells = <1>;
+    };

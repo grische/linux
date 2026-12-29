@@ -95,6 +95,54 @@
 	};
 
 	/*
+	 * Temperature sensor on the die, two channels. Its two registers are
+	 * in the chiptop block. Off until a board has been seen to give
+	 * sensible readings.
+	 */
+	tsens: temperature-sensor {
+		compatible = "intel,xrx500-temp";
+		intel,syscon = <&chiptop>;
+		#thermal-sensor-cells = <1>;
+		status = "disabled";
+	};
+
+	/*
+	 * A zone for each channel of the sensor. The vendor's kernel lowers
+	 * the CPU clock at 115 degrees and shuts down at 125. Nothing in this
+	 * tree can change the CPU clock, so only the critical trip is here.
+	 * The zones exist on boards that enable the sensor.
+	 */
+	thermal-zones {
+		soc0-thermal {
+			polling-delay-passive = <0>;
+			polling-delay = <5000>;
+			thermal-sensors = <&tsens 0>;
+
+			trips {
+				soc0-crit {
+					temperature = <125000>;
+					hysteresis = <0>;
+					type = "critical";
+				};
+			};
+		};
+
+		soc1-thermal {
+			polling-delay-passive = <0>;
+			polling-delay = <5000>;
+			thermal-sensors = <&tsens 1>;
+
+			trips {
+				soc1-crit {
+					temperature = <125000>;
+					hysteresis = <0>;
+					type = "critical";
+				};
+			};
+		};
+	};
+
+	/*
 	 * Reset Control Unit. The mainline lantiq,xrx200-reset driver must be
 	 * a syscon child: its reg is a byte offset into the parent regmap,
 	 * not an absolute address.
@@ -211,6 +259,38 @@
 			<GIC_SHARED 79 IRQ_TYPE_LEVEL_HIGH>;
 		clocks = <&cgu CLK_SSX4>, <&cgu GCLK_UART>;
 		clock-names = "freq", "asc";
+		status = "disabled";
+	};
+
+	/*
+	 * SSC0, the SPI controller that boards with a serial flash boot
+	 * from. Its pins are 16 (clock), 17 (transmit) and 18 (receive) on
+	 * function 1, and the chip selects are board wiring.
+	 *
+	 * The three interrupts are edge triggered and a request stays
+	 * latched in the controller until the driver acknowledges it.
+	 * Declared level triggered, the line never goes away and the kernel
+	 * stalls in interrupt handling.
+	 *
+	 * The clock driver registers no gate for the SSCs, so the bus clock
+	 * stands in for the gate clock the driver asks for. A board that
+	 * enables this node relies on its boot loader to leave the gate on.
+	 */
+	ssc0: spi@16800000 {
+		compatible = "intel,xrx500-spi";
+		reg = <0x16800000 0x400>;
+
+		interrupt-parent = <&gic>;
+		interrupts = <GIC_SHARED 14 IRQ_TYPE_EDGE_RISING>,
+			<GIC_SHARED 15 IRQ_TYPE_EDGE_RISING>,
+			<GIC_SHARED 16 IRQ_TYPE_EDGE_RISING>;
+		interrupt-names = "spi_rx", "spi_tx", "spi_err";
+		clocks = <&cgu CLK_SSX4>, <&cgu CLK_SSX4>;
+		clock-names = "freq", "gate";
+
+		#address-cells = <1>;
+		#size-cells = <0>;
+
 		status = "disabled";
 	};
 
