@@ -801,6 +801,25 @@ config CRYPTO_DEV_SAFEXCEL
 	  SHA384 and SHA512 hash algorithms for both basic hash and HMAC.
 	  Additionally, it accelerates combined AES-CBC/HMAC-SHA AEAD operations.
 
+config CRYPTO_DEV_EIP97_XRX500
+	tristate "Intel xRX500 EIP-97 cryptographic engine driver"
+	depends on INTEL_MIPS || COMPILE_TEST
+	depends on HAS_IOMEM
+	select CRYPTO_LIB_AES
+	select CRYPTO_LIB_SHA256
+	select CRYPTO_LIB_SHA512
+	select CRYPTO_AEAD
+	select CRYPTO_HASH
+	select CRYPTO_SKCIPHER
+	help
+	  This driver is for the EIP-97 cryptographic engine in the Intel
+	  xRX500 SoCs (GRX350, GRX550). It accelerates AES in ECB, CBC, CTR
+	  and GCM mode, and SHA-224, SHA-256, SHA-384 and SHA-512 with and
+	  without HMAC.
+
+	  To compile it as a module, choose M here: the module will be
+	  called eip97-xrx500.
+
 config CRYPTO_DEV_ARTPEC6
 	tristate "Support for Axis ARTPEC-6/7 hardware crypto acceleration."
 	depends on ARM && (ARCH_ARTPEC || COMPILE_TEST)
