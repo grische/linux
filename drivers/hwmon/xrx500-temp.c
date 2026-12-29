@@ -40,19 +40,18 @@ struct xrx500_temp {
 	struct mutex lock;	/* one conversion at a time */
 };
 
-static int xrx500_temp_convert(struct xrx500_temp *ts, int channel, u32 *code)
+static int xrx500_temp_convert_once(struct xrx500_temp *ts, int channel,
+				    u32 *code)
 {
 	u32 data;
 	int ret, err;
-
-	mutex_lock(&ts->lock);
 
 	ret = regmap_update_bits(ts->regmap, XRX500_TS_CTRL,
 				 XRX500_TS_CTRL_CHANNEL | XRX500_TS_CTRL_OFF |
 				 XRX500_TS_CTRL_START,
 				 FIELD_PREP(XRX500_TS_CTRL_CHANNEL, channel));
 	if (ret)
-		goto unlock;
+		return ret;
 	usleep_range(160, 300);
 
 	ret = regmap_set_bits(ts->regmap, XRX500_TS_CTRL, XRX500_TS_CTRL_START);
@@ -71,7 +70,24 @@ static int xrx500_temp_convert(struct xrx500_temp *ts, int channel, u32 *code)
 		ret = err;
 	if (!ret)
 		*code = FIELD_GET(XRX500_TS_DATA_CODE, data);
-unlock:
+
+	return ret;
+}
+
+/*
+ * Once in some ten thousand conversions the sensor does not come up with a
+ * reading. Why is not known; the vendor's driver has an error path for it as
+ * well. The sensor is powered down after every conversion, so the second one
+ * starts from the same state as any other.
+ */
+static int xrx500_temp_convert(struct xrx500_temp *ts, int channel, u32 *code)
+{
+	int ret;
+
+	mutex_lock(&ts->lock);
+	ret = xrx500_temp_convert_once(ts, channel, code);
+	if (ret == -ETIMEDOUT)
+		ret = xrx500_temp_convert_once(ts, channel, code);
 	mutex_unlock(&ts->lock);
 
 	return ret;
