@@ -1,0 +1,346 @@
+// SPDX-License-Identifier: GPL-2.0-only
+/*
+ * DrayTek Vigor166, a VDSL2 35b / G.fast modem.
+ *
+ * Copyright (C) 2026 Marc Torlo <github@torlo.de>
+ *
+ * GRX350 rev 1.2, 128 MiB DDR3, 16 MiB SPI NOR flash (Macronix
+ * MX25L12835F), two Ethernet sockets on the SoC's integrated PHYs and a
+ * VRX618 DSL chip behind the third PCIe root complex. The boot loader is
+ * "Vigor165/166-DrayBoot-v12", a U-Boot derivative, with its console on
+ * the four-pin header J1 at 115200 baud.
+ */
+/dts-v1/;
+
+#include <dt-bindings/gpio/gpio.h>
+#include <dt-bindings/input/input.h>
+#include <dt-bindings/leds/common.h>
+
+#include "xrx500.dtsi"
+
+/ {
+	model = "DrayTek Vigor166";
+	compatible = "draytek,vigor166", "intel,xrx500";
+
+	aliases {
+		serial0 = &asc0;
+
+		led-boot = &led_act;
+		led-failsafe = &led_act;
+		led-running = &led_act;
+		led-upgrade = &led_act;
+	};
+
+	chosen {
+		stdout-path = "serial0:115200n8";
+		bootargs = "";
+	};
+
+	/*
+	 * 128 MiB are fitted. The boot loader reports 96 MiB and passes
+	 * mem=96M: the top 32 MiB are not for this kernel, see the bootcore
+	 * node below.
+	 */
+	memory@20000000 {
+		device_type = "memory";
+		reg = <0x20000000 0x08000000>;
+	};
+
+	/*
+	 * The four lamps of the front panel, named by what is printed next to
+	 * them. All of them light up while their line is high.
+	 *
+	 * ACT is the only lamp that is not tied to a port, so it shows the
+	 * state of the system. P1 and P2 are wired to the SoC and not to the
+	 * PHYs: they show nothing until a trigger drives them.
+	 */
+	leds {
+		compatible = "gpio-leds";
+
+		led_act: led-0 {
+			color = <LED_COLOR_ID_GREEN>;
+			function = LED_FUNCTION_STATUS;
+			gpios = <&gpio0 1 GPIO_ACTIVE_HIGH>;
+			default-state = "on";
+		};
+
+		led-1 {
+			color = <LED_COLOR_ID_GREEN>;
+			function = LED_FUNCTION_LAN;
+			function-enumerator = <2>;
+			gpios = <&gpio0 4 GPIO_ACTIVE_HIGH>;
+		};
+
+		led-2 {
+			color = <LED_COLOR_ID_GREEN>;
+			function = "dsl";
+			gpios = <&gpio0 6 GPIO_ACTIVE_HIGH>;
+		};
+
+		led-3 {
+			color = <LED_COLOR_ID_GREEN>;
+			function = LED_FUNCTION_LAN;
+			function-enumerator = <1>;
+			gpios = <&gpio0 10 GPIO_ACTIVE_HIGH>;
+		};
+	};
+
+	/*
+	 * The reset key, pressed when low. Polled, because the GPIO banks
+	 * publish no interrupt domain. The boot loader reads the same line.
+	 */
+	keys {
+		compatible = "gpio-keys-polled";
+		poll-interval = <100>;
+
+		button-reset {
+			label = "reset";
+			linux,code = <KEY_RESTART>;
+			gpios = <&gpio0 0 GPIO_ACTIVE_LOW>;
+		};
+	};
+
+	reserved-memory {
+		#address-cells = <1>;
+		#size-cells = <1>;
+		ranges;
+
+		/*
+		 * Everything below the kernel load address. The first page is
+		 * the VMB mailbox the secondary VPEs are parked on: the vendor
+		 * OS writes its launch messages to 0xa0000168 and 0xa0000218.
+		 * What else the boot loader keeps down here is not known, so
+		 * none of it is handed to the allocator.
+		 */
+		firmware-low@20000000 {
+			reg = <0x20000000 0x500000>;
+			no-map;
+		};
+
+		/*
+		 * Packet buffer pools of the buffer manager. The driver sizes
+		 * its frame counts from the regions. These are smaller than
+		 * the 18 + 8 MiB of the AVM boards, which have four times the
+		 * memory: 12 MiB of 2 KiB frames and 4 MiB of 8 KiB frames.
+		 */
+		cbm_std_pool: cbm-std-pool@25000000 {
+			reg = <0x25000000 0xc00000>;
+			no-map;
+		};
+
+		cbm_jbo_pool: cbm-jbo-pool@25c00000 {
+			reg = <0x25c00000 0x400000>;
+			no-map;
+		};
+
+		/*
+		 * The top 32 MiB, which the boot loader leaves out. The other
+		 * boards of this SoC family set the same amount aside for the
+		 * second CPU, the 4Kec boot core.
+		 *
+		 * Handing them to the allocator breaks user space at random:
+		 * a write to a page near the top is lost now and then, or
+		 * lands 0x200 bytes lower in the same page, always 16 bytes at
+		 * the start of a cache line. In the last MiB (0x27f00000 to
+		 * 0x27ffffff) a memory test that writes to nothing but those
+		 * pages sees several such errors per second. In the two MiB
+		 * below, a run of five hours found nine more pages, and none
+		 * from 0x26000000 to 0x27cfffff. Pages that are only read keep
+		 * their contents. What causes it is not known, so none of the
+		 * region is used.
+		 */
+		bootcore@26000000 {
+			reg = <0x26000000 0x2000000>;
+			no-map;
+		};
+	};
+};
+
+&cbm {
+	memory-region = <&cbm_std_pool>, <&cbm_jbo_pool>;
+	memory-region-names = "std-pool", "jumbo-pool";
+	status = "okay";
+};
+
+&tsens {
+	status = "okay";
+};
+
+/*
+ * The crypto engine. AES in ECB, CBC, CTR and GCM mode was checked against
+ * results computed elsewhere on this board.
+ */
+&eip97 {
+	status = "okay";
+};
+
+/*
+ * The boot loader leaves pins 16, 17 and 18 on function 1 (clock,
+ * transmit, receive) and pin 15 on function 1, which is the controller's
+ * chip-select output 1 ("sf probe 1" in the boot loader). No pinctrl
+ * state is requested, so the pins stay as they are.
+ */
+&ssc0 {
+	/*
+	 * The driver numbers the chip-select outputs from base-cs. Its
+	 * default of 1 would put chip select 1 on output 0, and the flash
+	 * then answers with ff to every command.
+	 */
+	base-cs = <0>;
+	status = "okay";
+
+	flash@1 {
+		compatible = "jedec,spi-nor";
+		reg = <1>;
+		spi-max-frequency = <20000000>;
+
+		/*
+		 * The boot loader, its environment and the vendor's
+		 * configuration blocks are read-only. The boot loader holds
+		 * the unit's Ethernet address in its last eight bytes.
+		 *
+		 * Everything behind them is the firmware. The boot loader
+		 * wants the vendor's format at 0x100000: a word with the
+		 * length, a header of 256 bytes and then code that it copies
+		 * to 0x80024000 and starts. That code is a small loader, and
+		 * the kernel is a uImage at a fixed place behind it, which is
+		 * the offset given below. The root file system follows on the
+		 * next erase block.
+		 */
+		partitions {
+			compatible = "fixed-partitions";
+			#address-cells = <1>;
+			#size-cells = <1>;
+
+			partition@0 {
+				label = "bootloader";
+				reg = <0x0 0x40000>;
+				read-only;
+			};
+
+			partition@40000 {
+				label = "uboot-env";
+				reg = <0x40000 0x10000>;
+				read-only;
+			};
+
+			partition@50000 {
+				label = "vendor-config";
+				reg = <0x50000 0xb0000>;
+				read-only;
+			};
+
+			partition@100000 {
+				label = "firmware";
+				reg = <0x100000 0xf00000>;
+				compatible = "openwrt,uimage";
+				openwrt,offset = <0x10000>;
+			};
+		};
+	};
+};
+
+&gswl {
+	status = "okay";
+
+	gphy_fw: gphy-fw {
+		compatible = "lantiq,xrx500-gphy-fw";
+		firmware-name = "lantiq/xrx500-phy-fw.bin";
+		#address-cells = <1>;
+		#size-cells = <0>;
+
+		gphy@f8a {
+			reg = <0xf8a>;
+			resets = <&rcu_reset0 29 28>;
+			reset-names = "gphy";
+		};
+
+		gphy@f8e {
+			reg = <0xf8e>;
+			resets = <&rcu_reset0 28 23>;
+			reset-names = "gphy";
+		};
+
+		gphy@f92 {
+			reg = <0xf92>;
+			resets = <&rcu_reset0 26 22>;
+			reset-names = "gphy";
+		};
+
+		gphy@f96 {
+			reg = <0xf96>;
+			resets = <&rcu_reset0 25 25>;
+			reset-names = "gphy";
+		};
+	};
+
+	mdio {
+		#address-cells = <1>;
+		#size-cells = <0>;
+
+		gphy2: ethernet-phy@2 {
+			compatible = "ethernet-phy-idd565.a409",
+				     "ethernet-phy-ieee802.3-c22";
+			reg = <0x02>;
+		};
+
+		gphy3: ethernet-phy@3 {
+			compatible = "ethernet-phy-idd565.a409",
+				     "ethernet-phy-ieee802.3-c22";
+			reg = <0x03>;
+		};
+
+		gphy4: ethernet-phy@4 {
+			compatible = "ethernet-phy-idd565.a409",
+				     "ethernet-phy-ieee802.3-c22";
+			reg = <0x04>;
+		};
+
+		gphy5: ethernet-phy@5 {
+			compatible = "ethernet-phy-idd565.a409",
+				     "ethernet-phy-ieee802.3-c22";
+			reg = <0x05>;
+		};
+	};
+
+	ports {
+		/* The socket marked P1. */
+		port@2 {
+			reg = <2>;
+			label = "lan1";
+			phy-mode = "internal";
+			phy-handle = <&gphy2>;
+		};
+
+		/* The socket marked P2. Ports 4 and 5 are not wired out. */
+		port@3 {
+			reg = <3>;
+			label = "lan2";
+			phy-mode = "internal";
+			phy-handle = <&gphy3>;
+		};
+	};
+};
+
+/*
+ * RC2 carries the VRX618 DSL chip (PCI ID 8086:09aa), which has no
+ * in-tree driver. The reset pin and the byte swapping are those of
+ * /pcie@18e00000 in the device tree inside the vendor firmware. RC0 and
+ * RC1 have nothing behind them on this board.
+ *
+ * The polarity is the tested one and not the vendor tree's flag. The
+ * link only comes up when GPIO 11 ends low. This driver sets the line
+ * to its asserted level, waits and then releases it, so for it the line
+ * is active high. With GPIO_ACTIVE_LOW the port finds no device.
+ */
+&pcie_phy2 {
+	status = "okay";
+	intel,ssc-enable = <1>;
+};
+
+&pcie2 {
+	status = "okay";
+	intel,inbound-swap = <1>;
+	intel,outbound-swap = <0>;
+	reset-gpios = <&gpio0 11 GPIO_ACTIVE_HIGH>;
+};
