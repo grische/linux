@@ -2,7 +2,7 @@ Lantiq Synchronous Serial Controller (SSC) SPI master driver
 
 Required properties:
 - compatible: "lantiq,ase-spi", "lantiq,falcon-spi", "lantiq,xrx100-spi",
-  "intel,lgm-spi"
+  "intel,lgm-spi", "intel,xrx500-spi"
 - #address-cells: see spi-bus.txt
 - #size-cells: see spi-bus.txt
 - reg: address and length of the spi master registers
