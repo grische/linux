@@ -2,6 +2,8 @@
 /*
  * Temperature sensor of the Intel xRX500 SoCs (GRX350, GRX550)
  *
+ * Copyright (C) 2026 Marc Torlo <github@torlo.de>
+ *
  * The sensor has two registers in the chiptop block. It does not run by
  * itself: it is powered up, a conversion is started, and the reading is
  * there when the data register says so. The sequence and the conversion of
@@ -168,5 +170,6 @@ static struct platform_driver xrx500_temp_driver = {
 };
 module_platform_driver(xrx500_temp_driver);
 
+MODULE_AUTHOR("Marc Torlo <github@torlo.de>");
 MODULE_DESCRIPTION("Temperature sensor of the Intel xRX500 SoCs");
 MODULE_LICENSE("GPL");
