@@ -1,4 +1,5 @@
 # SPDX-License-Identifier: GPL-2.0-only
+dtb-y	+= draytek_vigor166.dtb
 dtb-y	+= easy350_anywan.dtb
 dtb-y	+= seale_avm_fritz7560.dtb
 dtb-y	+= seale_avm_fritz7580.dtb
