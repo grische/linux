@@ -232,10 +232,8 @@ static u32 get_matching_EP(
  * probe programs DQM and TMU state for. The vendor's remaining DQM-DMA rows
  * are deliberately absent:
  *
- * deq 6 and 11 (dp 1 and 6) are real GSWIP-L ports, but no board here wires
- * them and hdma_port_chan_tbl() has no channel for either, so admitting them
- * would program egress state at probe for a port that does not exist on the
- * board. - deq 12..17 are the
+ * deq 6 (dp 1) is a real GSWIP-L port, but no board here wires it and
+ * hdma_port_chan_tbl() has no channel for it. - deq 12..17 are the
  * high-priority twins of the six LAN ports (AVM's intel,highprio-lan). They
  * carry the same pmac values as the primaries, which take precedence in the
  * lookup below, so these rows could never be selected even if they were here.
@@ -252,6 +250,7 @@ static const struct {
 	{  8, 18, 2,  3 },
 	{  9, 19, 2,  4 },
 	{ 10, 20, 2,  5 },
+	{ 11, 21, 2,  6 },
 	{ 19, 28, 1, 15 },
 };
 

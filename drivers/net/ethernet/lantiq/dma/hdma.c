@@ -1871,6 +1871,11 @@ static const struct port7_chan_desc port10_channels[] = {
 	  .label = "DMA2TX_CBM_P10_CLASS5", .cbm_deq = 10 },
 };
 
+static const struct port7_chan_desc port11_channels[] = {
+	{ .cid = DMA2TX, .pid = DMA2TX_PORT, .nid = DMA_CHANNEL_6,
+	  .label = "DMA2TX_CBM_P11_CLASS6", .cbm_deq = 11 },
+};
+
 /*
  * The WAN port (dp 15) egresses via CBM dequeue port 19 on a DIFFERENT
  * CONTROLLER, not merely a different channel: AVM cbm_config.c's row for
@@ -1907,6 +1912,9 @@ static const struct port7_chan_desc *hdma_port_chan_tbl(int port_id, size_t *n)
 	case 10:
 		*n = ARRAY_SIZE(port10_channels);
 		return port10_channels;
+	case 11:
+		*n = ARRAY_SIZE(port11_channels);
+		return port11_channels;
 	case 19:
 		*n = ARRAY_SIZE(port19_channels);
 		return port19_channels;

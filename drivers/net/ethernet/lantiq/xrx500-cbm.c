@@ -347,6 +347,7 @@ static const struct xrx500_cbm_egress xrx500_cbm_egress_lan[] = {
 	{ .dp_port = 3, .deq_port =  8, .tmu_qid = 18, .dma_chan = 3 },
 	{ .dp_port = 4, .deq_port =  9, .tmu_qid = 19, .dma_chan = 4 },
 	{ .dp_port = 5, .deq_port = 10, .tmu_qid = 20, .dma_chan = 5 },
+	{ .dp_port = 6, .deq_port = 11, .tmu_qid = 21, .dma_chan = 6 },
 };
 
 /*
