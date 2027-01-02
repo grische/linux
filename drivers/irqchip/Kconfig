@@ -567,6 +567,16 @@ config IMX_MU_MSI
 
 	  If unsure, say N
 
+config INTEL_XRX500_MSI_PIC
+	bool "Intel/Lantiq xRX PCIe MSI PIC"
+	depends on PCI_MSI
+	depends on SOC_TYPE_XWAY || INTEL_MIPS || COMPILE_TEST
+	select IRQ_DOMAIN_HIERARCHY
+	help
+	  Provide a driver for the MSI programmable interrupt controllers
+	  paired with the PCIe root complexes on Lantiq xRX200/xRX300 and
+	  Intel xRX500 (GRX350/GRX550) SoCs.
+
 config LS1X_IRQ
 	bool "Loongson-1 Interrupt Controller"
 	depends on MACH_LOONGSON32
@@ -699,6 +709,25 @@ config IRQ_LOONGARCH_CPU
 	  Support for the LoongArch CPU Interrupt Controller. For details of
 	  irq chip hierarchy on LoongArch platforms please read the document
 	  Documentation/arch/loongarch/irq-chip-model.rst.
+
+config LANTIQ_ICU
+	bool "Lantiq Interrupt Controller Unit"
+	depends on SOC_TYPE_XWAY || COMPILE_TEST
+	depends on HAS_IOMEM
+	select IRQ_DOMAIN
+	help
+	  Support for the Interrupt Controller Unit on Lantiq Falcon,
+	  Amazon-SE, Danube, xRX100, xRX200 and xRX300 SoCs.
+
+
+config LANTIQ_XWAY_EIU
+	tristate "Lantiq XWAY External Interrupt Unit"
+	depends on SOC_TYPE_XWAY || COMPILE_TEST
+	depends on HAS_IOMEM
+	select IRQ_DOMAIN_HIERARCHY
+	help
+	  Support for the External (GPIO) Interrupt Controller on Lantiq
+	  Amazon-SE, Danube, xRX100, xRX200 and xRX300 SoCs.
 
 config LOONGSON_LIOINTC
 	bool "Loongson Local I/O Interrupt Controller"

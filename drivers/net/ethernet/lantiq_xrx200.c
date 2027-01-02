@@ -280,6 +280,24 @@ static int xrx200_hw_receive(struct xrx200_chan *ch)
 	return ret;
 }
 
+/*
+ * Re-arm the channel interrupt when NAPI is done. On the xRX330 a descriptor
+ * that completes while the interrupt is disabled leaves the channel status
+ * set, and no interrupt is raised once it is enabled again. Clear the status
+ * before enabling the interrupt and check the next descriptor once more.
+ */
+static void xrx200_dma_rearm(struct xrx200_chan *ch, struct ltq_dma_desc *desc)
+{
+	ltq_dma_ack_irq(&ch->dma);
+	ltq_dma_enable_irq(&ch->dma);
+
+	if ((READ_ONCE(desc->ctl) & (LTQ_DMA_OWN | LTQ_DMA_C)) == LTQ_DMA_C &&
+	    napi_schedule_prep(&ch->napi)) {
+		ltq_dma_disable_irq(&ch->dma);
+		__napi_schedule(&ch->napi);
+	}
+}
+
 static int xrx200_poll_rx(struct napi_struct *napi, int budget)
 {
 	struct xrx200_chan *ch = container_of(napi,
@@ -304,7 +322,7 @@ static int xrx200_poll_rx(struct napi_struct *napi, int budget)
 
 	if (rx < budget) {
 		if (napi_complete_done(&ch->napi, rx))
-			ltq_dma_enable_irq(&ch->dma);
+			xrx200_dma_rearm(ch, &ch->dma.desc_base[ch->dma.desc]);
 	}
 
 	return rx;
@@ -348,7 +366,7 @@ static int xrx200_tx_housekeeping(struct napi_struct *napi, int budget)
 
 	if (pkts < budget) {
 		if (napi_complete_done(&ch->napi, pkts))
-			ltq_dma_enable_irq(&ch->dma);
+			xrx200_dma_rearm(ch, &ch->dma.desc_base[ch->tx_free]);
 	}
 
 	return pkts;
@@ -597,6 +615,8 @@ static int xrx200_probe(struct platform_device *pdev)
 	}
 
 	err = of_get_ethdev_address(np, net_dev);
+	if (err == -EPROBE_DEFER)
+		return err;
 	if (err)
 		eth_hw_addr_random(net_dev);
 

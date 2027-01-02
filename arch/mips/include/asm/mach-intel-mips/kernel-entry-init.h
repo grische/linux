@@ -46,6 +46,20 @@
 	 */
 	mfc0    t1, CP0_CONFIG
 	andi    t1, 0x7 /* CCA */
+	/*
+	 * A noncoherent CCA here means the boot loader did not set up
+	 * the coherent one the CM needs for multi-core. Substitute
+	 * CCA 5 (cacheable, coherent, write-back) and write it back to
+	 * Config.K0 so the SMP code sees the CCA the kernel runs with.
+	 */
+	xori    t0, t1, 4
+	sltiu   t0, t0, 2       /* CCA is already 4 or 5 */
+	bnez    t0, platform_eva_init_\@_cca_ok
+	li      t1, 5
+	mfc0    t0, CP0_CONFIG
+	ins     t0, t1, 0, 3
+	mtc0    t0, CP0_CONFIG
+platform_eva_init_\@_cca_ok:
 	move    t2, t1
 	ins     t2, t1, 16, 3
 	/* SegCtl0 */

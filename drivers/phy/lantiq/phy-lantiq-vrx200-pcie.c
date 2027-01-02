@@ -391,6 +391,28 @@ static struct phy *ltq_vrx200_pcie_phy_xlate(struct device *dev,
 	return priv->phy;
 }
 
+/*
+ * The PDI registers are accessed through the RCU byte-swap hardware, which
+ * the init function configures via the rcu-big-endian-mask. The __raw
+ * accessors keep the CPU side of that contract independent of
+ * CONFIG_SWAP_IO_SPACE; the readw()-based regmap-mmio accessors do not.
+ */
+static int ltq_vrx200_pcie_phy_reg_read(void *context, unsigned int reg,
+					unsigned int *val)
+{
+	*val = __raw_readw((__force void __iomem *)context + reg);
+
+	return 0;
+}
+
+static int ltq_vrx200_pcie_phy_reg_write(void *context, unsigned int reg,
+					 unsigned int val)
+{
+	__raw_writew(val, (__force void __iomem *)context + reg);
+
+	return 0;
+}
+
 static int ltq_vrx200_pcie_phy_probe(struct platform_device *pdev)
 {
 	static const struct regmap_config regmap_config = {
@@ -398,6 +420,8 @@ static int ltq_vrx200_pcie_phy_probe(struct platform_device *pdev)
 		.val_bits = 16,
 		.reg_stride = 2,
 		.max_register = PCIE_PHY_RX1_A_CTRL,
+		.reg_read = ltq_vrx200_pcie_phy_reg_read,
+		.reg_write = ltq_vrx200_pcie_phy_reg_write,
 	};
 	struct ltq_vrx200_pcie_phy_priv *priv;
 	struct device *dev = &pdev->dev;
@@ -413,7 +437,8 @@ static int ltq_vrx200_pcie_phy_probe(struct platform_device *pdev)
 	if (IS_ERR(base))
 		return PTR_ERR(base);
 
-	priv->phy_regmap = devm_regmap_init_mmio(dev, base, &regmap_config);
+	priv->phy_regmap = devm_regmap_init(dev, NULL, (__force void *)base,
+					    &regmap_config);
 	if (IS_ERR(priv->phy_regmap))
 		return PTR_ERR(priv->phy_regmap);
 

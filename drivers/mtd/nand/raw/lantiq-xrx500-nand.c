@@ -228,6 +228,18 @@ static int xrx500_nand_attach_chip(struct nand_chip *chip)
 	struct mtd_info *mtd = nand_to_mtd(chip);
 
 	/*
+	 * The NETGEAR boot loader reads and writes UBI with the VID
+	 * header at offset 2048. Subpage writes would make Linux UBI
+	 * place VID headers at offset 512, which that boot loader
+	 * cannot read. The NETGEAR boards use software BCH ECC. The
+	 * AVM boards use on-die ECC and an EVA boot loader whose UBI
+	 * layout puts the VID header inside the first subpage, so
+	 * they need subpage writes to stay available.
+	 */
+	if (chip->ecc.engine_type == NAND_ECC_ENGINE_TYPE_SOFT)
+		chip->options |= NAND_NO_SUBPAGE_WRITE;
+
+	/*
 	 * Leave chip->ecc.engine_type alone: the chip DT node declares
 	 * nand-ecc-engine = "on-die" for the MX30LF1GE8AB. We only install
 	 * a conservative large-page OOB layout if no other layer (manufacturer

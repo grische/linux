@@ -459,6 +459,7 @@ config LANTIQ
 	select CEVT_R4K
 	select CSRC_R4K
 	select NO_EXCEPT_FILL
+	select UHI_BOOT
 	select SYS_HAS_CPU_MIPS32_R1
 	select SYS_HAS_CPU_MIPS32_R2
 	select SYS_SUPPORTS_BIG_ENDIAN

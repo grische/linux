@@ -11,7 +11,9 @@
  * than a reset: write where to jump, what stack to use and what to put in $gp
  * into that CPU's mailbox slot, then ring the doorbell the firmware listens
  * on. The CPU arrives at smp_bootstrap like any other. Nothing here touches
- * the Coherence Manager or the CPC.
+ * the CPC. The only Coherence Manager touch is a check: a core the boot
+ * loader did not join to the coherence domain is left unused, never
+ * joined from the outside.
  */
 
 #define pr_fmt(fmt) "vmb-smp: " fmt
@@ -146,8 +148,22 @@ static int __init vmb_read_fw_ipi(unsigned int cpu, unsigned int *hwirq)
 
 static void __init vmb_smp_setup(void)
 {
+	unsigned int cca = read_c0_config() & CONF_CM_CMASK;
+	unsigned int limit = VMB_MAX_CPUS;
 	unsigned int cpu, hwirq;
 	unsigned int ncpus = 1;
+
+	/*
+	 * The VPEs of one core share its caches and are coherent with
+	 * each other whatever the CCA. A second core is only coherent
+	 * when the kernel runs with a coherent CCA, so stop at the core
+	 * boundary rather than bring up CPUs the kernel cannot share
+	 * memory with. kernel-entry-init substitutes a coherent CCA when
+	 * the boot loader leaves a noncoherent one, so this only trips
+	 * if that substitution is ever removed.
+	 */
+	if (cca != 4 && cca != 5)
+		limit = VMB_VPES_PER_CORE;
 
 	/*
 	 * CPU 0 is the VPE this code runs on. The mailbox ABI numbers slots
@@ -160,7 +176,7 @@ static void __init vmb_smp_setup(void)
 	__cpu_number_map[0] = 0;
 	__cpu_logical_map[0] = 0;
 
-	for (cpu = 1; cpu < min_t(unsigned int, VMB_MAX_CPUS, NR_CPUS); cpu++) {
+	for (cpu = 1; cpu < min_t(unsigned int, limit, NR_CPUS); cpu++) {
 		if (!vmb_cpu_parked(cpu)) {
 			pr_warn("CPU%u: no boot loader waiting (status 0x%08x)\n",
 				cpu, READ_ONCE(vmb_mailbox[cpu].fw.status));
@@ -204,20 +220,71 @@ static void __init vmb_smp_setup(void)
 #endif /* CONFIG_MIPS_MT_FPAFF */
 }
 
+/* Drop a core's CPUs from the present map so they are never released. */
+static void __init vmb_exclude_core(unsigned int bad_core)
+{
+	unsigned int cpu;
+
+	for_each_present_cpu(cpu)
+		if (cpu_core(&cpu_data[cpu]) == bad_core)
+			set_cpu_present(cpu, false);
+}
+
 static void __init vmb_prepare_cpus(unsigned int max_cpus)
 {
 	unsigned int cca = read_c0_config() & CONF_CM_CMASK;
 
 	/*
-	 * Report the CCA rather than change it: the boot chain establishes
-	 * coherency before Linux runs, and the vendor kernel only reads it
-	 * back. 4 is CWBE and 5 is CWB.
+	 * By now the CCA is coherent on every known boot chain, either
+	 * set by the boot loader or substituted at kernel entry. 4 is
+	 * CWBE and 5 is CWB.
 	 */
 	if (cca == 4 || cca == 5)
 		pr_info("CCA %u is coherent, multi-core is fine\n", cca);
 	else
 		pr_warn("CCA %u is not coherent, multi-core will not work\n",
 			cca);
+
+	/*
+	 * The boot loaders seen so far join both cores and the IOCUs to
+	 * the coherence domain before Linux runs (GCR_CL_COHERENCE 0x33
+	 * on both the AVM and the NETGEAR chain). Do not rely on it, and
+	 * do not try to fix it up either: a core joins the domain safely
+	 * only from the inside, after invalidating its caches, and a VPE
+	 * parked in the firmware mailbox cannot be asked to do that. A
+	 * core the boot loader left outside the domain stays unused.
+	 */
+	if (mips_cm_present()) {
+		u32 mask = read_gcr_cl_coherence();
+		unsigned int cpu;
+
+		if (!mask)
+			pr_warn("core 0 is not in the coherence domain, not starting the other cores\n");
+
+		for_each_present_cpu(cpu) {
+			unsigned int core = cpu_core(&cpu_data[cpu]);
+			u32 other;
+
+			if (!core || cpu_vpe_id(&cpu_data[cpu]))
+				continue;
+
+			if (!mask) {
+				vmb_exclude_core(core);
+				continue;
+			}
+
+			mips_cm_lock_other(0, core, 0,
+					   CM_GCR_Cx_OTHER_BLOCK_LOCAL);
+			other = read_gcr_co_coherence();
+			mips_cm_unlock_other();
+
+			if (other != mask) {
+				pr_warn("core %u is not in the coherence domain (%08x), not using it\n",
+					core, other);
+				vmb_exclude_core(core);
+			}
+		}
+	}
 
 	if (IS_ENABLED(CONFIG_MIPS_MT))
 		mips_mt_set_cpuoptions();

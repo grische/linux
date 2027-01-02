@@ -311,12 +311,18 @@ remove_gphy:
 	return err;
 }
 
+/*
+ * The GSWIP 2.x registers are accessed in CPU byte order, with readl()
+ * and writel() not performing any swap (no SWAP_IO_SPACE). On a
+ * big-endian CPU REGMAP_ENDIAN_NATIVE selects the swapping accessors,
+ * so the endianness must be given explicitly.
+ */
 static const struct regmap_config sw_regmap_config = {
 	.name = "switch",
 	.reg_bits = 32,
 	.val_bits = 32,
 	.reg_shift = REGMAP_UPSHIFT(2),
-	.val_format_endian = REGMAP_ENDIAN_NATIVE,
+	.val_format_endian = REGMAP_ENDIAN_LITTLE,
 	.max_register = GSWIP_SDMA_PCTRLp(6),
 };
 
@@ -325,7 +331,7 @@ static const struct regmap_config mdio_regmap_config = {
 	.reg_bits = 32,
 	.val_bits = 32,
 	.reg_shift = REGMAP_UPSHIFT(2),
-	.val_format_endian = REGMAP_ENDIAN_NATIVE,
+	.val_format_endian = REGMAP_ENDIAN_LITTLE,
 	.max_register = GSWIP_MDIO_PHYp(0),
 };
 
@@ -334,7 +340,7 @@ static const struct regmap_config mii_regmap_config = {
 	.reg_bits = 32,
 	.val_bits = 32,
 	.reg_shift = REGMAP_UPSHIFT(2),
-	.val_format_endian = REGMAP_ENDIAN_NATIVE,
+	.val_format_endian = REGMAP_ENDIAN_LITTLE,
 	.max_register = GSWIP_MII_CFGp(6),
 };
 

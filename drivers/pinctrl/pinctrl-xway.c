@@ -12,6 +12,7 @@
 #include <linux/slab.h>
 #include <linux/module.h>
 #include <linux/of.h>
+#include <linux/of_irq.h>
 #include <linux/ioport.h>
 #include <linux/io.h>
 #include <linux/device.h>
@@ -19,8 +20,6 @@
 #include <linux/property.h>
 
 #include "pinctrl-lantiq.h"
-
-#include <lantiq_soc.h>
 
 /* we have up to 4 banks of 16 bit each */
 #define PINS			16
@@ -54,11 +53,6 @@
 #define GPIO3_PUDSEL		(GPIO_BASE(0) + 0x28)
 #define GPIO3_PUDEN		(GPIO_BASE(0) + 0x2C)
 #define GPIO3_ALT1		(GPIO_BASE(PINS) + 0x24)
-
-/* macros to help us access the registers */
-#define gpio_getbit(m, r, p)	(!!(ltq_r32(m + r) & BIT(p)))
-#define gpio_setbit(m, r, p)	ltq_w32_mask(0, BIT(p), m + r)
-#define gpio_clearbit(m, r, p)	ltq_w32_mask(BIT(p), 0, m + r)
 
 #define MFP_XWAY(a, f0, f1, f2, f3)	\
 	{				\
@@ -461,7 +455,7 @@ static const struct ltq_mfp_pin xrx100_mfp[] = {
 	MFP_XWAY(GPIO43, GPIO,	MDIO,	NONE,	NONE),
 	MFP_XWAY(GPIO44, GPIO,	MII,	SIN,	NONE),
 	MFP_XWAY(GPIO45, GPIO,	MII,	NONE,	SIN),
-	MFP_XWAY(GPIO46, GPIO,	MII,	NONE,	EXIN),
+	MFP_XWAY(GPIO46, GPIO,	MII,	NONE,	NONE),
 	MFP_XWAY(GPIO47, GPIO,	MII,	NONE,	SIN),
 	MFP_XWAY(GPIO48, GPIO,	EBU,	NONE,	NONE),
 	MFP_XWAY(GPIO49, GPIO,	EBU,	NONE,	NONE),
@@ -657,14 +651,14 @@ static const struct ltq_mfp_pin xrx200_mfp[] = {
 	MFP_XWAY(GPIO26, GPIO,	EBU,	TDM,	SDIO),
 	MFP_XWAY(GPIO27, GPIO,	TDM,	SDIO,	USIF),
 	MFP_XWAY(GPIO28, GPIO,	GPT,	PCI,	SDIO),
-	MFP_XWAY(GPIO29, GPIO,	PCI,	CBUS,	EXIN),
+	MFP_XWAY(GPIO29, GPIO,	PCI,	CBUS,	NONE),
 	MFP_XWAY(GPIO30, GPIO,	PCI,	CBUS,	NONE),
 	MFP_XWAY(GPIO31, GPIO,	EBU,	PCI,	NONE),
 	MFP_XWAY(GPIO32, GPIO,	MII,	NONE,	EBU),
 	MFP_XWAY(GPIO33, GPIO,	MII,	NONE,	EBU),
 	MFP_XWAY(GPIO34, GPIO,	SIN,	SSI,	NONE),
 	MFP_XWAY(GPIO35, GPIO,	SIN,	SSI,	NONE),
-	MFP_XWAY(GPIO36, GPIO,	SIN,	SSI,	EXIN),
+	MFP_XWAY(GPIO36, GPIO,	SIN,	SSI,	NONE),
 	MFP_XWAY(GPIO37, GPIO,	USIF,	NONE,	PCI),
 	MFP_XWAY(GPIO38, GPIO,	PCI,	USIF,	NONE),
 	MFP_XWAY(GPIO39, GPIO,	USIF,	EXIN,	NONE),
@@ -674,7 +668,7 @@ static const struct ltq_mfp_pin xrx200_mfp[] = {
 	MFP_XWAY(GPIO43, GPIO,	MDIO,	NONE,	NONE),
 	MFP_XWAY(GPIO44, GPIO,	MII,	SIN,	GPHY),
 	MFP_XWAY(GPIO45, GPIO,	MII,	GPHY,	SIN),
-	MFP_XWAY(GPIO46, GPIO,	MII,	NONE,	EXIN),
+	MFP_XWAY(GPIO46, GPIO,	MII,	NONE,	NONE),
 	MFP_XWAY(GPIO47, GPIO,	MII,	GPHY,	SIN),
 	MFP_XWAY(GPIO48, GPIO,	EBU,	NONE,	NONE),
 	MFP_XWAY(GPIO49, GPIO,	EBU,	NONE,	NONE),
@@ -1092,6 +1086,33 @@ static const struct ltq_pmx_func xrx300_funcs[] = {
 	{"ephy",	ARRAY_AND_SIZE(xrx300_gphy_grps)},
 };
 
+/* ---------  registers access helper functions --------- */
+static u32 xway_pinmux_getbit(struct ltq_pinmux_info *info, u8 reg,
+			      u8 port_pin)
+{
+	return __raw_readl(info->membase[0] + reg) & BIT(port_pin);
+}
+
+static void xway_pinmux_setbit(struct ltq_pinmux_info *info, u8 reg,
+			       u8 port_pin)
+{
+	u32 val;
+
+	val = __raw_readl(info->membase[0] + reg);
+	val |= BIT(port_pin);
+	__raw_writel(val, info->membase[0] + reg);
+}
+
+static void xway_pinmux_clearbit(struct ltq_pinmux_info *info, u8 reg,
+				 u8 port_pin)
+{
+	u32 val;
+
+	val = __raw_readl(info->membase[0] + reg);
+	val &= ~BIT(port_pin);
+	__raw_writel(val, info->membase[0] + reg);
+}
+
 /* ---------  pinconf related code --------- */
 static int xway_pinconf_get(struct pinctrl_dev *pctldev,
 				unsigned pin,
@@ -1109,7 +1130,7 @@ static int xway_pinconf_get(struct pinctrl_dev *pctldev,
 		else
 			reg = GPIO_OD(pin);
 		*config = LTQ_PINCONF_PACK(param,
-			!gpio_getbit(info->membase[0], reg, PORT_PIN(pin)));
+			!xway_pinmux_getbit(info, reg, PORT_PIN(pin)));
 		break;
 
 	case LTQ_PINCONF_PARAM_PULL:
@@ -1117,7 +1138,7 @@ static int xway_pinconf_get(struct pinctrl_dev *pctldev,
 			reg = GPIO3_PUDEN;
 		else
 			reg = GPIO_PUDEN(pin);
-		if (!gpio_getbit(info->membase[0], reg, PORT_PIN(pin))) {
+		if (!xway_pinmux_getbit(info, reg, PORT_PIN(pin))) {
 			*config = LTQ_PINCONF_PACK(param, 0);
 			break;
 		}
@@ -1126,7 +1147,7 @@ static int xway_pinconf_get(struct pinctrl_dev *pctldev,
 			reg = GPIO3_PUDSEL;
 		else
 			reg = GPIO_PUDSEL(pin);
-		if (!gpio_getbit(info->membase[0], reg, PORT_PIN(pin)))
+		if (!xway_pinmux_getbit(info, reg, PORT_PIN(pin)))
 			*config = LTQ_PINCONF_PACK(param, 2);
 		else
 			*config = LTQ_PINCONF_PACK(param, 1);
@@ -1135,7 +1156,7 @@ static int xway_pinconf_get(struct pinctrl_dev *pctldev,
 	case LTQ_PINCONF_PARAM_OUTPUT:
 		reg = GPIO_DIR(pin);
 		*config = LTQ_PINCONF_PACK(param,
-			gpio_getbit(info->membase[0], reg, PORT_PIN(pin)));
+			xway_pinmux_getbit(info, reg, PORT_PIN(pin)));
 		break;
 	default:
 		dev_err(pctldev->dev, "Invalid config param %04x\n", param);
@@ -1167,11 +1188,11 @@ static int xway_pinconf_set(struct pinctrl_dev *pctldev,
 			else
 				reg = GPIO_OD(pin);
 			if (arg == 0)
-				gpio_setbit(info->membase[0],
+				xway_pinmux_setbit(info,
 					reg,
 					PORT_PIN(pin));
 			else
-				gpio_clearbit(info->membase[0],
+				xway_pinmux_clearbit(info,
 					reg,
 					PORT_PIN(pin));
 			break;
@@ -1182,23 +1203,23 @@ static int xway_pinconf_set(struct pinctrl_dev *pctldev,
 			else
 				reg = GPIO_PUDEN(pin);
 			if (arg == 0) {
-				gpio_clearbit(info->membase[0],
+				xway_pinmux_clearbit(info,
 					reg,
 					PORT_PIN(pin));
 				break;
 			}
-			gpio_setbit(info->membase[0], reg, PORT_PIN(pin));
+			xway_pinmux_setbit(info, reg, PORT_PIN(pin));
 
 			if (port == PORT3)
 				reg = GPIO3_PUDSEL;
 			else
 				reg = GPIO_PUDSEL(pin);
 			if (arg == 1)
-				gpio_clearbit(info->membase[0],
+				xway_pinmux_clearbit(info,
 					reg,
 					PORT_PIN(pin));
 			else if (arg == 2)
-				gpio_setbit(info->membase[0],
+				xway_pinmux_setbit(info,
 					reg,
 					PORT_PIN(pin));
 			else
@@ -1209,11 +1230,11 @@ static int xway_pinconf_set(struct pinctrl_dev *pctldev,
 		case LTQ_PINCONF_PARAM_OUTPUT:
 			reg = GPIO_DIR(pin);
 			if (arg == 0)
-				gpio_clearbit(info->membase[0],
+				xway_pinmux_clearbit(info,
 					reg,
 					PORT_PIN(pin));
 			else
-				gpio_setbit(info->membase[0],
+				xway_pinmux_setbit(info,
 					reg,
 					PORT_PIN(pin));
 			break;
@@ -1267,14 +1288,14 @@ static inline int xway_mux_apply(struct pinctrl_dev *pctrldev,
 		alt1_reg = GPIO3_ALT1;
 
 	if (mux & MUX_ALT0)
-		gpio_setbit(info->membase[0], GPIO_ALT0(pin), PORT_PIN(pin));
+		xway_pinmux_setbit(info, GPIO_ALT0(pin), PORT_PIN(pin));
 	else
-		gpio_clearbit(info->membase[0], GPIO_ALT0(pin), PORT_PIN(pin));
+		xway_pinmux_clearbit(info, GPIO_ALT0(pin), PORT_PIN(pin));
 
 	if (mux & MUX_ALT1)
-		gpio_setbit(info->membase[0], alt1_reg, PORT_PIN(pin));
+		xway_pinmux_setbit(info, alt1_reg, PORT_PIN(pin));
 	else
-		gpio_clearbit(info->membase[0], alt1_reg, PORT_PIN(pin));
+		xway_pinmux_clearbit(info, alt1_reg, PORT_PIN(pin));
 
 	return 0;
 }
@@ -1298,9 +1319,9 @@ static int xway_gpio_set(struct gpio_chip *chip, unsigned int pin, int val)
 	struct ltq_pinmux_info *info = dev_get_drvdata(chip->parent);
 
 	if (val)
-		gpio_setbit(info->membase[0], GPIO_OUT(pin), PORT_PIN(pin));
+		xway_pinmux_setbit(info, GPIO_OUT(pin), PORT_PIN(pin));
 	else
-		gpio_clearbit(info->membase[0], GPIO_OUT(pin), PORT_PIN(pin));
+		xway_pinmux_clearbit(info, GPIO_OUT(pin), PORT_PIN(pin));
 
 	return 0;
 }
@@ -1309,14 +1330,14 @@ static int xway_gpio_get(struct gpio_chip *chip, unsigned int pin)
 {
 	struct ltq_pinmux_info *info = dev_get_drvdata(chip->parent);
 
-	return !!gpio_getbit(info->membase[0], GPIO_IN(pin), PORT_PIN(pin));
+	return !!xway_pinmux_getbit(info, GPIO_IN(pin), PORT_PIN(pin));
 }
 
 static int xway_gpio_dir_in(struct gpio_chip *chip, unsigned int pin)
 {
 	struct ltq_pinmux_info *info = dev_get_drvdata(chip->parent);
 
-	gpio_clearbit(info->membase[0], GPIO_DIR(pin), PORT_PIN(pin));
+	xway_pinmux_clearbit(info, GPIO_DIR(pin), PORT_PIN(pin));
 
 	return 0;
 }
@@ -1326,28 +1347,86 @@ static int xway_gpio_dir_out(struct gpio_chip *chip, unsigned int pin, int val)
 	struct ltq_pinmux_info *info = dev_get_drvdata(chip->parent);
 
 	if (PORT(pin) == PORT3)
-		gpio_setbit(info->membase[0], GPIO3_OD, PORT_PIN(pin));
+		xway_pinmux_setbit(info, GPIO3_OD, PORT_PIN(pin));
 	else
-		gpio_setbit(info->membase[0], GPIO_OD(pin), PORT_PIN(pin));
-	gpio_setbit(info->membase[0], GPIO_DIR(pin), PORT_PIN(pin));
+		xway_pinmux_setbit(info, GPIO_OD(pin), PORT_PIN(pin));
+	xway_pinmux_setbit(info, GPIO_DIR(pin), PORT_PIN(pin));
 	return xway_gpio_set(chip, pin, val);
 }
 
-/*
- * gpiolib gpiod_to_irq callback function.
- * Returns the mapped IRQ (external interrupt) number for a given GPIO pin.
- */
-static int xway_gpio_to_irq(struct gpio_chip *chip, unsigned offset)
+static void xway_gpio_init_irq_valid_mask(struct gpio_chip *chip,
+					  unsigned long *valid_mask,
+					  unsigned int ngpios)
 {
 	struct ltq_pinmux_info *info = dev_get_drvdata(chip->parent);
-	int i;
+	unsigned int i;
+
+	bitmap_clear(valid_mask, 0, ngpios);
 
 	for (i = 0; i < info->num_exin; i++)
-		if (info->exin[i] == offset)
-			return ltq_eiu_get_irq(i);
-
-	return -1;
+		set_bit(info->exin[i], valid_mask);
 }
+
+static int xway_gpio_child_to_parent_hwirq(struct gpio_chip *chip,
+					   unsigned int child,
+					   unsigned int child_type,
+					   unsigned int *parent,
+					   unsigned int *parent_type)
+{
+	struct ltq_pinmux_info *info = dev_get_drvdata(chip->parent);
+	unsigned int i;
+
+	for (i = 0; i < info->num_exin; i++) {
+		if (info->exin[i] != child)
+			continue;
+
+		*parent = i;
+		*parent_type = child_type;
+		return 0;
+	}
+
+	return -EINVAL;
+}
+
+static int xway_gpio_populate_parent_fwspec(struct gpio_chip *chip,
+					    union gpio_irq_fwspec *gfwspec,
+					    unsigned int parent_hwirq,
+					    unsigned int parent_type)
+{
+	struct irq_fwspec *fwspec = &gfwspec->fwspec;
+
+	fwspec->fwnode = chip->irq.parent_domain->fwnode;
+	fwspec->param_count = 2;
+	fwspec->param[0] = parent_hwirq;
+	fwspec->param[1] = parent_type;
+
+	return 0;
+}
+
+static int xway_gpio_irqchip_set_type(struct irq_data *d, unsigned int type)
+{
+	if (type & (IRQ_TYPE_EDGE_FALLING | IRQ_TYPE_EDGE_RISING))
+		irq_set_handler_locked(d, handle_level_irq);
+	else
+		irq_set_handler_locked(d, handle_edge_irq);
+
+	return irq_chip_set_type_parent(d, type);
+}
+
+/*
+ * The interrupt handling happens in the parent interrupt controller,
+ * we don't do anything here.
+ */
+static struct irq_chip xway_gpio_irqchip = {
+	.name = "XWAY-GPIO",
+	.irq_ack = irq_chip_ack_parent,
+	.irq_mask = irq_chip_mask_parent,
+	.irq_unmask = irq_chip_unmask_parent,
+	.irq_eoi = irq_chip_eoi_parent,
+	.irq_set_affinity = irq_chip_set_affinity_parent,
+	.irq_set_type = xway_gpio_irqchip_set_type,
+	.irq_retrigger = irq_chip_retrigger_hierarchy,
+};
 
 static struct gpio_chip xway_chip = {
 	.label = "gpio-xway",
@@ -1357,7 +1436,6 @@ static struct gpio_chip xway_chip = {
 	.set = xway_gpio_set,
 	.request = gpiochip_generic_request,
 	.free = gpiochip_generic_free,
-	.to_irq = xway_gpio_to_irq,
 	.base = -1,
 };
 
@@ -1449,6 +1527,34 @@ static const struct of_device_id xway_match[] = {
 };
 MODULE_DEVICE_TABLE(of, xway_match);
 
+static int pinmux_xway_gpio_irqchip_init(struct platform_device *pdev)
+{
+	struct irq_domain *parent_irq_domain;
+	struct device_node *parent_irq_node;
+
+	parent_irq_node = of_irq_find_parent(pdev->dev.of_node);
+	if (!parent_irq_node)
+		return 0;
+
+	parent_irq_domain = irq_find_host(parent_irq_node);
+	of_node_put(parent_irq_node);
+
+	if (!parent_irq_domain)
+		return dev_err_probe(&pdev->dev, -EPROBE_DEFER,
+				     "No parent IRQ domain found\n");
+
+	xway_chip.irq.fwnode = of_node_to_fwnode(pdev->dev.of_node);
+	xway_chip.irq.parent_domain = parent_irq_domain;
+	xway_chip.irq.chip = &xway_gpio_irqchip,
+	xway_chip.irq.init_valid_mask = xway_gpio_init_irq_valid_mask;
+	xway_chip.irq.child_to_parent_hwirq = xway_gpio_child_to_parent_hwirq;
+	xway_chip.irq.populate_parent_alloc_arg = xway_gpio_populate_parent_fwspec;
+	xway_chip.irq.default_type = IRQ_TYPE_NONE;
+	xway_chip.irq.handler = handle_level_irq;
+
+	return 0;
+}
+
 static int pinmux_xway_probe(struct platform_device *pdev)
 {
 	const struct pinctrl_xway_soc *xway_soc;
@@ -1504,6 +1610,10 @@ static int pinmux_xway_probe(struct platform_device *pdev)
 		dev_err(&pdev->dev, "Failed to register pinctrl driver\n");
 		return ret;
 	}
+
+	ret = pinmux_xway_gpio_irqchip_init(pdev);
+	if (ret)
+		return ret;
 
 	/* register the gpio chip */
 	xway_chip.parent = &pdev->dev;

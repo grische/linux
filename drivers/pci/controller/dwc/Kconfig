@@ -174,15 +174,16 @@ config PCIE_HISI_STB
 	  Say Y here if you want PCIe controller support on HiSilicon STB SoCs
 
 config PCIE_INTEL_GW
-	bool "Intel Gateway PCIe controller "
+	bool "Intel/Lantiq Gateway PCIe host controller support"
 	depends on OF && (X86 || MIPS || COMPILE_TEST)
 	depends on PCI_MSI
 	select PCIE_DW_HOST
+	select REGMAP_MMIO
 	help
-	  Say 'Y' here to enable PCIe Host controller support on Intel
-	  Gateway SoCs.
-	  The PCIe controller uses the DesignWare core plus Intel-specific
-	  hardware wrappers.
+	  Say 'Y' here to enable PCIe Host controller support on Intel and
+	  Lantiq Gateway SoCs.
+	  The PCIe controller uses the DesignWare core plus Intel and Lantiq
+	  specific hardware wrappers.
 
 config PCIE_KEEMBAY
 	bool

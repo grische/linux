@@ -1,0 +1,706 @@
+// SPDX-License-Identifier: GPL-2.0-only
+/*
+ * NETGEAR D7000v2 (GRX350). Built by Foxconn on the Intel EASY350 ANYWAN
+ * reference design; all board data below is from the vendor device tree in
+ * the D7000v2 V1.0.0.76 GPL drop (xrx500_anywan_bc.dtsi, carrying
+ * "foxconn modified" comments, and the UGW model configuration
+ * GRX350_1600_OPENSRC_71_SAMPLE).
+ */
+/dts-v1/;
+
+#include <dt-bindings/gpio/gpio.h>
+#include <dt-bindings/input/input.h>
+
+#include "xrx500.dtsi"
+
+/ {
+	model = "NETGEAR D7000v2";
+	compatible = "netgear,d7000-v2", "intel,xrx500";
+
+	aliases {
+		serial0 = &asc0;
+
+		led-boot = &led_power;
+		led-failsafe = &led_power_amber;
+		led-running = &led_power;
+		led-upgrade = &led_power_amber;
+
+		/*
+		 * Picked up by 01_leds, which hands the lamp to the wlan
+		 * trigger. Inert until the WAVE radios have a driver.
+		 */
+		led-wifi = &led_wifi;
+	};
+
+	chosen {
+		bootargs = "earlycon=lantiq,0x16600000";
+		stdout-path = "serial0:115200n8";
+	};
+
+	/*
+	 * 224 MiB of the 256 MiB part. The vendor boot loader passes
+	 * mem=224M@512M: the top 32 MiB (0x2e000000 up) holds the vendor
+	 * bootcore, which implements the VMB protocol that starts the
+	 * secondary CPUs, so it stays outside the memory node entirely.
+	 */
+	memory@20000000 {
+		device_type = "memory";
+		reg = <0x20000000 0x0e000000>;
+	};
+
+	reserved-memory {
+		#address-cells = <1>;
+		#size-cells = <1>;
+		ranges;
+
+		/*
+		 * The first 64 KiB of RAM belong to the boot chain.  The
+		 * VMB mailbox is the first page.  The IBL code that the
+		 * parked VPEs execute while waiting for a launch message
+		 * is at offset 0x1000, and their stacks are at offset
+		 * 0x8000.  A parked VPE whose code is handed to the page
+		 * allocator executes garbage when the doorbell wakes it.
+		 */
+		vmb_mailbox: vmb@20000000 {
+			reg = <0x20000000 0x10000>;
+			no-map;
+		};
+
+		/*
+		 * The buffer manager's standard and jumbo segment pools,
+		 * same sizes and addresses as the AVM boards on this SoC:
+		 * 9216 standard segments of 2 KiB and 1024 jumbo segments
+		 * of 8 KiB, inside the manager's bus master window.
+		 */
+		cbm_std_pool: cbm-std-pool@23800000 {
+			reg = <0x23800000 0x1200000>;
+			no-map;
+		};
+
+		cbm_jbo_pool: cbm-jbo-pool@24a00000 {
+			reg = <0x24a00000 0x800000>;
+			no-map;
+		};
+
+		/*
+		 * Post-mortem debug space in the last MiB of RAM, which a
+		 * watchdog reset leaves intact. ramoops persists the
+		 * console; the scratch page is for breadcrumbs that name
+		 * the register access in flight when a CPU hangs.
+		 * mem-type = <1> asks for an uncached mapping: nothing
+		 * drains the default write-combine buffering on the
+		 * watchdog path, and the bytes that matter most are the
+		 * last ones written before the hang.
+		 */
+		ramoops@2df00000 {
+			compatible = "ramoops";
+			reg = <0x2df00000 0xe0000>;
+			console-size = <0x40000>;
+			record-size = <0x10000>;
+			pmsg-size = <0x10000>;
+			mem-type = <1>;
+		};
+
+		wdt_scratch: scratch@2dfe0000 {
+			reg = <0x2dfe0000 0x20000>;
+			no-map;
+		};
+	};
+
+	/*
+	 * Polled, as on the AVM boards: the GPIO banks publish no irq
+	 * domain. Lines from the vendor gpio-keys-polled node.
+	 */
+	keys {
+		compatible = "gpio-keys-polled";
+		poll-interval = <100>;
+
+		button-reset {
+			label = "reset";
+			linux,code = <KEY_RESTART>;
+			gpios = <&gpio0 0 GPIO_ACTIVE_LOW>;
+		};
+
+		button-wps {
+			label = "wps";
+			linux,code = <KEY_WPS_BUTTON>;
+			gpios = <&gpio0 30 GPIO_ACTIVE_LOW>;
+		};
+
+		/*
+		 * The wifi on/off button by the wifi lamp. The line was
+		 * found by sampling the bank input registers while the
+		 * button was held; the vendor table does not list it.
+		 */
+		button-wifi {
+			label = "wifi";
+			linux,code = <KEY_RFKILL>;
+			gpios = <&gpio1 1 GPIO_ACTIVE_LOW>;
+		};
+	};
+
+	/*
+	 * Plain GPIO lamps, all active low. Lines from the vendor's
+	 * abLedArray table; every assignment below has been verified
+	 * against the panel, one lamp at a time. The vendor names say
+	 * green but the lamps are white; the power and internet lamps
+	 * have a second, amber element. The SSO LED controller is
+	 * unused on this board. Lines 32 and up sit in the second bank.
+	 */
+	leds {
+		compatible = "gpio-leds";
+
+		/*
+		 * Lit as soon as the driver probes: the lamp is already
+		 * on when the kernel starts, and blinking it off
+		 * mid-boot would read as a failed boot.
+		 */
+		led_power: led-0 {
+			label = "white:power";
+			gpios = <&gpio1 2 GPIO_ACTIVE_LOW>;
+			default-state = "on";
+		};
+
+		led_power_amber: led-1 {
+			label = "amber:power";
+			gpios = <&gpio0 8 GPIO_ACTIVE_LOW>;
+			default-state = "off";
+		};
+
+		led-2 {
+			label = "white:dsl";
+			gpios = <&gpio1 0 GPIO_ACTIVE_LOW>;
+			default-state = "off";
+		};
+
+		led-3 {
+			label = "white:internet";
+			gpios = <&gpio0 10 GPIO_ACTIVE_LOW>;
+			default-state = "off";
+		};
+
+		led-4 {
+			label = "amber:internet";
+			gpios = <&gpio0 9 GPIO_ACTIVE_LOW>;
+			default-state = "off";
+		};
+
+		led-5 {
+			label = "white:wlan2g";
+			gpios = <&gpio0 28 GPIO_ACTIVE_LOW>;
+			default-state = "off";
+		};
+
+		led-6 {
+			label = "white:wlan5g";
+			gpios = <&gpio0 29 GPIO_ACTIVE_LOW>;
+			default-state = "off";
+		};
+
+		led-7 {
+			label = "white:wps";
+			gpios = <&gpio0 4 GPIO_ACTIVE_LOW>;
+			default-state = "off";
+		};
+
+		/* The lamp behind the wifi on/off button. */
+		led_wifi: led-8 {
+			label = "white:wifi";
+			gpios = <&gpio0 6 GPIO_ACTIVE_LOW>;
+			default-state = "off";
+		};
+
+		led-9 {
+			label = "white:usb1";
+			gpios = <&gpio0 1 GPIO_ACTIVE_LOW>;
+			default-state = "off";
+		};
+
+		led-10 {
+			label = "white:usb2";
+			gpios = <&gpio0 31 GPIO_ACTIVE_LOW>;
+			default-state = "off";
+		};
+
+		/*
+		 * Each LAN lamp has two elements behind one light pipe:
+		 * white for a gigabit link (the vendor's GPIO_GIGA_LANn)
+		 * and amber for 10/100 (GPIO_FE_LANn). Driving both
+		 * blends to a brighter amber, so the triggers in
+		 * 01_leds light one at a time by link speed.
+		 */
+		led-11 {
+			label = "white:lan1";
+			gpios = <&gpio0 15 GPIO_ACTIVE_LOW>;
+			default-state = "off";
+		};
+
+		led-12 {
+			label = "amber:lan1";
+			gpios = <&gpio0 11 GPIO_ACTIVE_LOW>;
+			default-state = "off";
+		};
+
+		led-13 {
+			label = "white:lan2";
+			gpios = <&gpio0 22 GPIO_ACTIVE_LOW>;
+			default-state = "off";
+		};
+
+		led-14 {
+			label = "amber:lan2";
+			gpios = <&gpio0 21 GPIO_ACTIVE_LOW>;
+			default-state = "off";
+		};
+
+		led-15 {
+			label = "white:lan3";
+			gpios = <&gpio1 4 GPIO_ACTIVE_LOW>;
+			default-state = "off";
+		};
+
+		led-16 {
+			label = "amber:lan3";
+			gpios = <&gpio1 3 GPIO_ACTIVE_LOW>;
+			default-state = "off";
+		};
+
+		led-17 {
+			label = "white:lan4";
+			gpios = <&gpio1 11 GPIO_ACTIVE_LOW>;
+			default-state = "off";
+		};
+
+		led-18 {
+			label = "amber:lan4";
+			gpios = <&gpio1 10 GPIO_ACTIVE_LOW>;
+			default-state = "off";
+		};
+	};
+
+	/*
+	 * 5V switches for the two back-panel USB-A ports, GPIO-backed
+	 * fixed regulators consumed by the PHYs. The GPIO lines and
+	 * active-high polarity are from the vendor device tree.
+	 */
+	usb0_vbus: regulator-usb0-vbus {
+		compatible = "regulator-fixed";
+		regulator-name = "usb0_vbus";
+		regulator-min-microvolt = <5000000>;
+		regulator-max-microvolt = <5000000>;
+		gpio = <&gpio0 7 GPIO_ACTIVE_HIGH>;
+		enable-active-high;
+	};
+
+	usb1_vbus: regulator-usb1-vbus {
+		compatible = "regulator-fixed";
+		regulator-name = "usb1_vbus";
+		regulator-min-microvolt = <5000000>;
+		regulator-max-microvolt = <5000000>;
+		gpio = <&gpio0 2 GPIO_ACTIVE_HIGH>;
+		enable-active-high;
+	};
+};
+
+/*
+ * 128 MiB NAND on EBU chip-select 1 at 0x17c00000, like the AVM boards.
+ * The layout is the mtdparts string the vendor U-Boot passes on the
+ * command line, spelled out as offsets so it does not depend on the MTD
+ * device name matching.
+ *
+ * ECC mode is a guess until the chip has been probed on hardware: the
+ * vendor kernel used BCH. Nothing in the first-boot initramfs reads the
+ * flash, so a wrong guess costs partition reads, not data.
+ */
+&ebu_nand {
+	status = "okay";
+
+	lantiq,cs = <1>;
+
+	nand0: nand@0 {
+		reg = <0>;
+		label = "nand0";
+		nand-ecc-mode = "soft";
+		nand-ecc-algo = "bch";
+
+		partitions {
+			compatible = "fixed-partitions";
+			#address-cells = <1>;
+			#size-cells = <1>;
+
+			partition@0 {
+				label = "uboot";
+				reg = <0x0 0x100000>;
+				read-only;
+			};
+
+			partition@100000 {
+				label = "ubootconfigA";
+				reg = <0x100000 0x40000>;
+			};
+
+			partition@140000 {
+				label = "ubootconfigB";
+				reg = <0x140000 0x40000>;
+			};
+
+			partition@180000 {
+				label = "gphyfirmware";
+				reg = <0x180000 0x40000>;
+				read-only;
+			};
+
+			/*
+			 * Per-unit WiFi calibration; the only copy, so
+			 * read-only like the AVM urlader.
+			 */
+			partition@1c0000 {
+				label = "calibration";
+				reg = <0x1c0000 0x100000>;
+				read-only;
+			};
+
+			partition@2c0000 {
+				label = "bootcore";
+				reg = <0x2c0000 0x400000>;
+				read-only;
+			};
+
+			partition@6c0000 {
+				label = "nvram";
+				reg = <0x6c0000 0x100000>;
+			};
+
+			/* MAC addresses and serial number. */
+			partition@7c0000 {
+				label = "board_data";
+				reg = <0x7c0000 0x80000>;
+				read-only;
+			};
+
+			partition@840000 {
+				label = "POT1";
+				reg = <0x840000 0x80000>;
+			};
+
+			partition@8c0000 {
+				label = "POT2";
+				reg = <0x8c0000 0x80000>;
+			};
+
+			partition@940000 {
+				label = "TM1";
+				reg = <0x940000 0x100000>;
+			};
+
+			partition@a40000 {
+				label = "TM2";
+				reg = <0xa40000 0x100000>;
+			};
+
+			partition@b40000 {
+				label = "ML1";
+				reg = <0xb40000 0x80000>;
+			};
+
+			partition@bc0000 {
+				label = "ML2";
+				reg = <0xbc0000 0x80000>;
+			};
+
+			partition@c40000 {
+				label = "ML3";
+				reg = <0xc40000 0x80000>;
+			};
+
+			partition@cc0000 {
+				label = "ML4";
+				reg = <0xcc0000 0x80000>;
+			};
+
+			partition@d40000 {
+				label = "ML5";
+				reg = <0xd40000 0x80000>;
+			};
+
+			partition@dc0000 {
+				label = "ML6";
+				reg = <0xdc0000 0x80000>;
+			};
+
+			partition@e40000 {
+				label = "ML7";
+				reg = <0xe40000 0x80000>;
+			};
+
+			partition@ec0000 {
+				label = "DebugMsg";
+				reg = <0xec0000 0x80000>;
+			};
+
+			partition@f40000 {
+				label = "OpenVPN";
+				reg = <0xf40000 0x500000>;
+			};
+
+			partition@1440000 {
+				label = "MISC1";
+				reg = <0x1440000 0x80000>;
+			};
+
+			partition@14c0000 {
+				label = "MISC2";
+				reg = <0x14c0000 0x80000>;
+			};
+
+			partition@1540000 {
+				label = "MISC3";
+				reg = <0x1540000 0x80000>;
+			};
+
+			/* The vendor firmware image pair (.chk format). */
+			partition@15c0000 {
+				label = "system_sw";
+				reg = <0x15c0000 0x6900000>;
+				compatible = "linux,ubi";
+			};
+
+			partition@7ec0000 {
+				label = "res";
+				reg = <0x7ec0000 0x140000>;
+			};
+		};
+	};
+};
+
+/*
+ * The LAN switch macro, GPHY firmware staging and internal PHYs: the
+ * same SoC facts as the AVM boards (the firmware address registers and
+ * reset lines are properties of the switch, not the board).
+ *
+ * Only three of the four case jacks are on this macro: LAN1 is port 2,
+ * LAN2 is port 3 and LAN3 is port 5. Port 4 and its PHY exist on the
+ * die but are not wired to any jack on this board, so they are not
+ * described; the vendor device tree lists port 4 only because it
+ * copies the Anywan reference design. The fourth jack is the WAN
+ * macro's external port below.
+ */
+&gswl {
+	status = "okay";
+
+	gphy_fw: gphy-fw {
+		compatible = "lantiq,xrx500-gphy-fw";
+		firmware-name = "lantiq/xrx500-phy-fw.bin";
+		#address-cells = <1>;
+		#size-cells = <0>;
+
+		gphy@f8a {
+			reg = <0xf8a>;
+			resets = <&rcu_reset0 29 28>;
+			reset-names = "gphy";
+		};
+
+		gphy@f8e {
+			reg = <0xf8e>;
+			resets = <&rcu_reset0 28 23>;
+			reset-names = "gphy";
+		};
+
+		gphy@f92 {
+			reg = <0xf92>;
+			resets = <&rcu_reset0 26 22>;
+			reset-names = "gphy";
+		};
+
+		gphy@f96 {
+			reg = <0xf96>;
+			resets = <&rcu_reset0 25 25>;
+			reset-names = "gphy";
+		};
+
+		/*
+		 * The fifth integrated PHY, which carries the fourth case
+		 * jack. On this die request bit 31 is that core's own reset
+		 * line and not a group master reset. Its status is reported
+		 * in bit 30; bit 31 of the status register belongs to the
+		 * watchdog instead.
+		 */
+		gphy@f9a {
+			reg = <0xf9a>;
+			resets = <&rcu_reset0 31 30>;
+			reset-names = "gphy";
+		};
+	};
+
+	mdio {
+		#address-cells = <1>;
+		#size-cells = <0>;
+
+		gphy_lan1: ethernet-phy@2 {
+			compatible = "ethernet-phy-idd565.a409",
+				     "ethernet-phy-ieee802.3-c22";
+			reg = <0x02>;
+		};
+
+		gphy_lan2: ethernet-phy@3 {
+			compatible = "ethernet-phy-idd565.a409",
+				     "ethernet-phy-ieee802.3-c22";
+			reg = <0x03>;
+		};
+
+		gphy_lan3: ethernet-phy@5 {
+			compatible = "ethernet-phy-idd565.a409",
+				     "ethernet-phy-ieee802.3-c22";
+			reg = <0x05>;
+		};
+	};
+
+	/*
+	 * The three jacks on this macro, measured by cable: LAN1 is
+	 * port 2, LAN2 is port 3 and LAN3 is port 5.
+	 */
+	ports {
+		port@2 {
+			reg = <2>;
+			label = "lan1";
+			phy-mode = "internal";
+			phy-handle = <&gphy_lan1>;
+		};
+
+		port@3 {
+			reg = <3>;
+			label = "lan2";
+			phy-mode = "internal";
+			phy-handle = <&gphy_lan2>;
+		};
+
+		port@5 {
+			reg = <5>;
+			label = "lan3";
+			phy-mode = "internal";
+			phy-handle = <&gphy_lan3>;
+		};
+	};
+};
+
+/*
+ * The WAN switch macro carries the fourth case jack, labelled LAN4
+ * like the other three. The vendor firmware offers it as either a LAN
+ * port or an Ethernet WAN; DSL is the WAN on this board, so the jack
+ * serves as a plain LAN port here.
+ */
+&gswr {
+	status = "okay";
+
+	/*
+	 * The address on the bus is 1, which is the number of the
+	 * register slot the external port's PHY address is written
+	 * into. It has nothing to do with the port's own number.
+	 */
+	mdio {
+		#address-cells = <1>;
+		#size-cells = <0>;
+
+		gphy_lan4: ethernet-phy@1 {
+			compatible = "ethernet-phy-idd565.a409",
+				     "ethernet-phy-ieee802.3-c22";
+			reg = <0x01>;
+		};
+	};
+
+	ports {
+		port@f {
+			reg = <15>;
+			label = "lan4";
+			phy-mode = "internal";
+			phy-handle = <&gphy_lan4>;
+		};
+	};
+};
+
+&conduit_wan {
+	status = "okay";
+};
+
+&cbm {
+	memory-region = <&cbm_std_pool>, <&cbm_jbo_pool>;
+	memory-region-names = "std-pool", "jumbo-pool";
+	status = "okay";
+};
+
+/*
+ * VRX318 DSL companion on the third root complex, as on the AVM 7560 —
+ * same PERST# line (GPIO 16, active low) and the same no-swap setting:
+ * the endpoint driver presents host-endian shared memory. 100 MHz
+ * spread-spectrum reference clock per the vendor configuration.
+ *
+ * The first two root complexes carry the WAV500 radios (PERST# on
+ * GPIO 18 and 17, inbound swap on). No driver in this tree binds to
+ * them, but they are enabled so the devices are visible; the links
+ * train at Gen2 x1 and the radios advertise ASPM L0s/L1.
+ */
+&pcie_phy0 {
+	status = "okay";
+	intel,ssc-enable = <1>;
+};
+
+&pcie0 {
+	status = "okay";
+	intel,inbound-swap = <1>;
+	intel,outbound-swap = <0>;
+	reset-gpios = <&gpio0 18 GPIO_ACTIVE_LOW>;
+};
+
+&pcie0_msi {
+	status = "okay";
+};
+
+&pcie_phy1 {
+	status = "okay";
+	intel,ssc-enable = <1>;
+};
+
+&pcie1 {
+	status = "okay";
+	intel,inbound-swap = <1>;
+	intel,outbound-swap = <0>;
+	reset-gpios = <&gpio0 17 GPIO_ACTIVE_LOW>;
+};
+
+&pcie1_msi {
+	status = "okay";
+};
+
+&pcie_phy2 {
+	status = "okay";
+	intel,ssc-enable = <1>;
+};
+
+&pcie2 {
+	status = "okay";
+	intel,inbound-swap = <0>;
+	intel,outbound-swap = <0>;
+	reset-gpios = <&gpio0 16 GPIO_ACTIVE_LOW>;
+};
+
+&pcie2_msi {
+	status = "okay";
+};
+
+&usb0_phy {
+	status = "okay";
+	vbus-supply = <&usb0_vbus>;
+};
+
+&usb0 {
+	status = "okay";
+};
+
+&usb1_phy {
+	status = "okay";
+	vbus-supply = <&usb1_vbus>;
+};
+
+&usb1 {
+	status = "okay";
+};

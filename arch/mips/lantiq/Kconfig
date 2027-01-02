@@ -20,6 +20,7 @@ config SOC_XWAY
 	bool "XWAY"
 	select SOC_TYPE_XWAY
 	select HAVE_PCI
+	select PCI_DRIVERS_GENERIC
 	select MFD_SYSCON
 	select MFD_CORE
 
@@ -47,9 +48,5 @@ config DT_EASY50712
 	depends on SOC_XWAY
 	select BUILTIN_DTB
 endchoice
-
-config PCI_LANTIQ
-	bool "PCI Support"
-	depends on SOC_XWAY && PCI
 
 endif

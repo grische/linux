@@ -54,10 +54,17 @@
 #define ASC_IRNREN_RX		0x2
 #define ASC_IRNREN_ERR		0x4
 #define ASC_IRNREN_TX_BUF	0x8
-#define ASC_IRNCR_TIR		0x1
-#define ASC_IRNCR_RIR		0x2
-#define ASC_IRNCR_EIR		0x4
-#define ASC_IRNCR_MASK		GENMASK(2, 0)
+/*
+ * xRX330: an extra TX buffer bit at bit 1 moves RX and error up by one.
+ * The TX buffer interrupt is left disabled, like ASC_IRNREN_TX_BUF on the
+ * other SoCs: it fires along with TX activity, while the driver refills the
+ * FIFO from the TX interrupt alone, so enabling it would only add interrupts.
+ * Its ICU line is not listed in the device tree.
+ */
+#define ASC_IRNREN_XRX330_TX		0x1
+#define ASC_IRNREN_XRX330_TX_BUF	0x2
+#define ASC_IRNREN_XRX330_RX		0x4
+#define ASC_IRNREN_XRX330_ERR		0x8
 
 #define ASCOPT_CSIZE		0x3
 #define TXFIFO_FL		1
@@ -103,6 +110,10 @@ struct ltq_soc_data {
 	int	(*fetch_irq)(struct device *dev, struct ltq_uart_port *ltq_port);
 	int	(*request_irq)(struct uart_port *port);
 	void	(*free_irq)(struct uart_port *port);
+	/* interrupt bits, same layout in IRNREN and IRNCR */
+	u32	irq_tx;
+	u32	irq_rx;
+	u32	irq_err;
 };
 
 struct ltq_uart_port {
@@ -237,7 +248,7 @@ lqasc_tx_int(int irq, void *_port)
 	struct ltq_uart_port *ltq_port = to_ltq_uart_port(port);
 
 	spin_lock_irqsave(&ltq_port->lock, flags);
-	__raw_writel(ASC_IRNCR_TIR, port->membase + LTQ_ASC_IRNCR);
+	__raw_writel(ltq_port->soc->irq_tx, port->membase + LTQ_ASC_IRNCR);
 	spin_unlock_irqrestore(&ltq_port->lock, flags);
 	lqasc_start_tx(port);
 	return IRQ_HANDLED;
@@ -251,7 +262,7 @@ lqasc_err_int(int irq, void *_port)
 	struct ltq_uart_port *ltq_port = to_ltq_uart_port(port);
 
 	spin_lock_irqsave(&ltq_port->lock, flags);
-	__raw_writel(ASC_IRNCR_EIR, port->membase + LTQ_ASC_IRNCR);
+	__raw_writel(ltq_port->soc->irq_err, port->membase + LTQ_ASC_IRNCR);
 	/* clear any pending interrupts */
 	asc_update_bits(0, ASCWHBSTATE_CLRPE | ASCWHBSTATE_CLRFE |
 		ASCWHBSTATE_CLRROE, port->membase + LTQ_ASC_WHBSTATE);
@@ -267,7 +278,7 @@ lqasc_rx_int(int irq, void *_port)
 	struct ltq_uart_port *ltq_port = to_ltq_uart_port(port);
 
 	spin_lock_irqsave(&ltq_port->lock, flags);
-	__raw_writel(ASC_IRNCR_RIR, port->membase + LTQ_ASC_IRNCR);
+	__raw_writel(ltq_port->soc->irq_rx, port->membase + LTQ_ASC_IRNCR);
 	lqasc_rx_chars(port);
 	spin_unlock_irqrestore(&ltq_port->lock, flags);
 	return IRQ_HANDLED;
@@ -283,16 +294,17 @@ static irqreturn_t lqasc_irq(int irq, void *p)
 	spin_lock_irqsave(&ltq_port->lock, flags);
 	stat = readl(port->membase + LTQ_ASC_IRNCR);
 	spin_unlock_irqrestore(&ltq_port->lock, flags);
-	if (!(stat & ASC_IRNCR_MASK))
+	if (!(stat & (ltq_port->soc->irq_tx | ltq_port->soc->irq_rx |
+		      ltq_port->soc->irq_err)))
 		return IRQ_NONE;
 
-	if (stat & ASC_IRNCR_TIR)
+	if (stat & ltq_port->soc->irq_tx)
 		lqasc_tx_int(irq, p);
 
-	if (stat & ASC_IRNCR_RIR)
+	if (stat & ltq_port->soc->irq_rx)
 		lqasc_rx_int(irq, p);
 
-	if (stat & ASC_IRNCR_EIR)
+	if (stat & ltq_port->soc->irq_err)
 		lqasc_err_int(irq, p);
 
 	return IRQ_HANDLED;
@@ -360,8 +372,8 @@ lqasc_startup(struct uart_port *port)
 	if (retval)
 		return retval;
 
-	__raw_writel(ASC_IRNREN_RX | ASC_IRNREN_ERR | ASC_IRNREN_TX,
-		port->membase + LTQ_ASC_IRNREN);
+	__raw_writel(ltq_port->soc->irq_rx | ltq_port->soc->irq_err |
+		ltq_port->soc->irq_tx, port->membase + LTQ_ASC_IRNREN);
 	return retval;
 }
 
@@ -680,6 +692,8 @@ lqasc_serial_early_console_setup(struct earlycon_device *device,
 	return 0;
 }
 OF_EARLYCON_DECLARE(lantiq, "lantiq,asc", lqasc_serial_early_console_setup);
+OF_EARLYCON_DECLARE(lantiq, "lantiq,xrx330-asc",
+		    lqasc_serial_early_console_setup);
 OF_EARLYCON_DECLARE(lantiq, "intel,lgm-asc", lqasc_serial_early_console_setup);
 
 #define LANTIQ_SERIAL_CONSOLE	(&lqasc_console)
@@ -896,15 +910,31 @@ static const struct ltq_soc_data soc_data_lantiq = {
 	.fetch_irq = fetch_irq_lantiq,
 	.request_irq = request_irq_lantiq,
 	.free_irq = free_irq_lantiq,
+	.irq_tx = ASC_IRNREN_TX,
+	.irq_rx = ASC_IRNREN_RX,
+	.irq_err = ASC_IRNREN_ERR,
+};
+
+static const struct ltq_soc_data soc_data_xrx330 = {
+	.fetch_irq = fetch_irq_lantiq,
+	.request_irq = request_irq_lantiq,
+	.free_irq = free_irq_lantiq,
+	.irq_tx = ASC_IRNREN_XRX330_TX,
+	.irq_rx = ASC_IRNREN_XRX330_RX,
+	.irq_err = ASC_IRNREN_XRX330_ERR,
 };
 
 static const struct ltq_soc_data soc_data_intel = {
 	.fetch_irq = fetch_irq_intel,
 	.request_irq = request_irq_intel,
 	.free_irq = free_irq_intel,
+	.irq_tx = ASC_IRNREN_TX,
+	.irq_rx = ASC_IRNREN_RX,
+	.irq_err = ASC_IRNREN_ERR,
 };
 
 static const struct of_device_id ltq_asc_match[] = {
+	{ .compatible = "lantiq,xrx330-asc", .data = &soc_data_xrx330 },
 	{ .compatible = "lantiq,asc", .data = &soc_data_lantiq },
 	{ .compatible = "intel,lgm-asc", .data = &soc_data_intel },
 	{},

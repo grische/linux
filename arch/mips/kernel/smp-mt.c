@@ -18,6 +18,7 @@
 #include <asm/cacheflush.h>
 #include <asm/cpu.h>
 #include <asm/processor.h>
+#include <asm/kexec.h>
 #include <asm/hardirq.h>
 #include <asm/mmu_context.h>
 #include <asm/time.h>
@@ -114,8 +115,7 @@ static void vsmp_init_secondary(void)
 					 STATUSF_IP4 | STATUSF_IP5 |
 					 STATUSF_IP6 | STATUSF_IP7);
 	else
-		change_c0_status(ST0_IM, STATUSF_IP0 | STATUSF_IP1 |
-					 STATUSF_IP6 | STATUSF_IP7);
+		set_c0_status(ST0_IM);
 }
 
 static void vsmp_smp_finish(void)
@@ -229,6 +229,25 @@ static void __init vsmp_prepare_cpus(unsigned int max_cpus)
 	mips_mt_set_cpuoptions();
 }
 
+#ifdef CONFIG_KEXEC_CORE
+static void vsmp_kexec_nonboot_cpu(void)
+{
+	local_irq_disable();
+	write_c0_status(read_c0_status() & ~(ST0_IM | ST0_IE));
+
+	settc(smp_processor_id());
+	write_tc_c0_tchalt(TCHALT_H);
+
+	/* Self-halt did not take effect; never fetch again. */
+	for (;;)
+		__asm__ __volatile__(
+		"	.set	push		\n"
+		"	.set	mips32r2	\n"
+		"	wait			\n"
+		"	.set	pop		\n");
+}
+#endif
+
 const struct plat_smp_ops vsmp_smp_ops = {
 	.send_ipi_single	= mips_smp_send_ipi_single,
 	.send_ipi_mask		= mips_smp_send_ipi_mask,
@@ -237,5 +256,8 @@ const struct plat_smp_ops vsmp_smp_ops = {
 	.boot_secondary		= vsmp_boot_secondary,
 	.smp_setup		= vsmp_smp_setup,
 	.prepare_cpus		= vsmp_prepare_cpus,
+#ifdef CONFIG_KEXEC_CORE
+	.kexec_nonboot_cpu	= vsmp_kexec_nonboot_cpu,
+#endif
 };
 

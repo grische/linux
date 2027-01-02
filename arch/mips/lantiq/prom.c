@@ -23,6 +23,14 @@ DEFINE_SPINLOCK(ebu_lock);
 EXPORT_SYMBOL_GPL(ebu_lock);
 
 /*
+ * Set by pci-lantiq when it initialises the parallel PCI host bridge.
+ * Makes readw/readl and writew/writel byte-swap data in the bridge's
+ * memory window.  See asm/mach-lantiq/mangle-port.h.
+ */
+bool ltq_pci_swapped_window;
+EXPORT_SYMBOL(ltq_pci_swapped_window);
+
+/*
  * this struct is filled by the soc specific detection code and holds
  * information about the specific soc type, revision and name
  */

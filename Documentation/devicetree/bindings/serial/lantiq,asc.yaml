@@ -15,7 +15,9 @@ allOf:
 
 properties:
   compatible:
-    const: lantiq,asc
+    enum:
+      - lantiq,asc
+      - lantiq,xrx330-asc
 
   reg:
     maxItems: 1
